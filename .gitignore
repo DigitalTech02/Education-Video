@@ -1,0 +1,39 @@
+# Secrets - never commit
+.env
+*.pickle
+client_secrets.json
+google_service_account.json
+digitaltech2-channel-*.json
+
+# Virtual environment
+venv/
+shorts/myenv/
+
+# Python bytecode
+__pycache__/
+*.pyc
+*.pyo
+
+# Output files (generated videos, images, PDFs)
+output/
+test*.mp4
+
+# Temporary files
+temp_images/
+file_list*.txt
+*.lnk
+~$*
+
+# Assets that are large binary files (keep templates, exclude generated)
+assets/*.mp4
+assets/*.pdf
+assets/*.md
+
+# OS files
+Thumbs.db
+Desktop.ini
+.DS_Store
+
+# IDE
+.vscode/
+.idea/

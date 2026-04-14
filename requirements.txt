@@ -1,0 +1,11 @@
+openai
+python-dotenv
+selenium
+opencv-python
+numpy
+PyMuPDF
+Pillow
+google-api-python-client
+google-auth-oauthlib
+google-auth-httplib2
+google-cloud-texttospeech
