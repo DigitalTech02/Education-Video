@@ -86,6 +86,25 @@ def pdf_to_video(pdf_path: str, output_video: str, temp_folder: str = "temp_imag
     print(f"  [pdf->video] saved {output_video}")
 
 
+def pdf_to_video_synced(pdf_path: str, output_video: str, audio_duration: float,
+                        temp_folder: str = "temp_images"):
+    """PDF -> video with total duration matched to narration audio length."""
+    print(f"  [pdf->video synced] {pdf_path} ({audio_duration:.1f}s audio)")
+    pages = pdf_to_images_and_text(pdf_path, temp_folder)
+
+    total_words = sum(len(p["text"].split()) for p in pages)
+    for p in pages:
+        words = len(p["text"].split())
+        proportion = words / total_words if total_words > 0 else 1 / len(pages)
+        p["display_time"] = max(int(audio_duration * proportion), 1)
+
+    images_to_video(pages, output_video)
+    for f_name in os.listdir(temp_folder):
+        os.remove(os.path.join(temp_folder, f_name))
+    os.rmdir(temp_folder)
+    print(f"  [pdf->video synced] saved {output_video}")
+
+
 # ── Marp helpers ────────────────────────────────────────────────────────────
 
 def marp_md_to_pdf(md_path: str, pdf_path: str = None):
@@ -107,19 +126,81 @@ def typing_duration_from_file(filepath: str) -> float:
     return duration
 
 
+# ── Audio helpers ───────────────────────────────────────────────────────────
+
+def get_audio_duration(mp3_path: str) -> float:
+    """Get the duration of an audio file in seconds using ffprobe."""
+    cmd = [
+        cfg.FFPROBE_PATH,
+        "-v", "error",
+        "-show_entries", "format=duration",
+        "-of", "default=noprint_wrappers=1:nokey=1",
+        mp3_path,
+    ]
+    result = subprocess.run(cmd, capture_output=True, text=True)
+    return float(result.stdout.strip())
+
+
+def mix_audio_into_video(video_path: str, audio_path: str, output_path: str):
+    """Overlay an audio track onto a video, replacing any existing audio.
+
+    Pads narration with silence to video length and normalizes to stereo 44100Hz.
+    """
+    cmd = [
+        cfg.FFMPEG_PATH, "-y",
+        "-i", video_path,
+        "-i", audio_path,
+        "-filter_complex", "[1:a]apad,aresample=44100,pan=stereo|FL=c0|FR=c0[a]",
+        "-map", "0:v:0",
+        "-map", "[a]",
+        "-c:v", "copy",
+        "-c:a", "aac",
+        "-b:a", "192k", "-ar", "44100", "-ac", "2",
+        "-shortest",
+        output_path,
+    ]
+    subprocess.run(cmd, check=True)
+
+
 # ── FFmpeg helpers ──────────────────────────────────────────────────────────
+
+def _has_audio_stream(video_path: str) -> bool:
+    """Check whether a video file contains an audio stream."""
+    cmd = [
+        cfg.FFPROBE_PATH,
+        "-v", "error",
+        "-select_streams", "a",
+        "-show_entries", "stream=codec_type",
+        "-of", "csv=p=0",
+        video_path,
+    ]
+    result = subprocess.run(cmd, capture_output=True, text=True)
+    return "audio" in result.stdout
+
 
 def reencode_video(input_video: str, output_video: str,
                    resolution: str = None, fps: int = None):
     resolution = resolution or cfg.STITCH_RESOLUTION
     fps = fps or cfg.STITCH_FPS
+    has_audio = _has_audio_stream(input_video)
+
     cmd = [
         cfg.FFMPEG_PATH, "-y",
         "-i", input_video,
+    ]
+
+    if not has_audio:
+        cmd += ["-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=44100"]
+
+    cmd += [
         "-vf", f"scale={resolution}",
         "-r", str(fps),
         "-c:v", "libx264", "-crf", "23", "-preset", "medium",
-        "-c:a", "aac", "-b:a", "192k",
-        output_video,
+        "-c:a", "aac", "-b:a", "192k", "-ar", "44100", "-ac", "2",
     ]
+
+    if not has_audio:
+        cmd += ["-map", "0:v:0", "-map", "1:a:0", "-shortest"]
+
+    cmd.append(output_video)
     subprocess.run(cmd, check=True)

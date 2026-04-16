@@ -4,21 +4,24 @@ DigiTach YouTube Video Pipeline - Main Orchestrator
 
 Automates the full workflow from idea -> YouTube upload:
 
-  Step 1: Generate code, explanations, presentations, and HTML animations (OpenAI)
-  Step 2: Screen-record HTML typing animations -> MP4
-  Step 3: Convert presentation PDFs -> MP4
-  Step 4: Generate YouTube titles + descriptions (OpenAI)
-  Step 5: Generate YouTube thumbnail images
-  Step 6: Create first-slide title cards -> PDF -> MP4
-  Step 7: Stitch all video segments together
-  Step 8: Add background music
-  Step 9: Upload to YouTube
+  Step 1:  Generate code, explanations, presentations, and HTML animations (OpenAI)
+  Step 1b: Generate narration scripts for slides and code (OpenAI)
+  Step 1c: Convert narration scripts to audio (Google Cloud TTS)
+  Step 2:  Screen-record HTML typing animations -> MP4
+  Step 3:  Convert presentation PDFs -> MP4 (synced to narration audio if available)
+  Step 3b: Mix narration audio into slide and code videos
+  Step 4:  Generate YouTube titles + descriptions (OpenAI)
+  Step 5:  Generate YouTube thumbnail images
+  Step 6:  Create first-slide title cards -> PDF -> MP4
+  Step 7:  Stitch all video segments together
+  Step 8:  Add background music (mixed under narration)
+  Step 9:  Upload to YouTube
 
 Usage:
   python main.py --all                       # Run the entire pipeline
   python main.py --step 1                    # Run only step 1
   python main.py --step 3 --start 51 --end 60   # Run step 3 for items 51-60
-  python main.py --from-step 3               # Run steps 3 through 9
+  python main.py --from-step 3               # Run from step 3 onwards
   python main.py --step 1 --step 4           # Run steps 1 and 4 only
 """
 
@@ -29,8 +32,11 @@ import time
 import config as cfg
 from pipeline import (
     step01_generate_content,
+    step01b_generate_narration,
+    step01c_text_to_speech,
     step02_html_to_video,
     step03_pdf_to_video,
+    step03b_mix_narration,
     step04_youtube_metadata,
     step05_thumbnails,
     step06_first_slide,
@@ -39,37 +45,54 @@ from pipeline import (
     step09_youtube_upload,
 )
 
+STEP_ORDER = [1, 1.1, 1.2, 2, 3, 3.1, 4, 5, 6, 7, 8, 9]
+
 STEPS = {
-    1: ("Generate content (OpenAI -> code, slides, HTML)", step01_generate_content),
-    2: ("Record HTML animations -> MP4",                   step02_html_to_video),
-    3: ("Convert presentation PDFs -> MP4",                step03_pdf_to_video),
-    4: ("Generate YouTube titles & descriptions",          step04_youtube_metadata),
-    5: ("Generate YouTube thumbnails",                     step05_thumbnails),
-    6: ("Create first-slide title cards -> MP4",           step06_first_slide),
-    7: ("Stitch video segments together",                  step07_stitch_videos),
-    8: ("Add background music",                            step08_add_audio),
-    9: ("Upload to YouTube",                               step09_youtube_upload),
+    1:   ("Generate content (OpenAI -> code + slides)",      step01_generate_content),
+    1.1: ("Generate narration scripts (OpenAI)",             step01b_generate_narration),
+    1.2: ("Convert narration to audio (OpenAI TTS)",         step01c_text_to_speech),
+    2:   ("Render code typing animations -> MP4",            step02_html_to_video),
+    3:   ("Render presentation slides -> MP4",               step03_pdf_to_video),
+    3.1: ("Mix narration audio into videos",                 step03b_mix_narration),
+    4:   ("Generate YouTube titles & descriptions",          step04_youtube_metadata),
+    5:   ("Generate YouTube thumbnails",                     step05_thumbnails),
+    6:   ("Create title cards + transitions -> MP4",         step06_first_slide),
+    7:   ("Stitch video segments together",                  step07_stitch_videos),
+    8:   ("Add background music with ducking",               step08_add_audio),
+    9:   ("Upload to YouTube",                               step09_youtube_upload),
 }
 
+STEPS_WITH_IDEAS = {1, 1.1, 4, 6}
+STEPS_NO_RANGE = {5}
 
-def run_step(step_num: int, start: int, end: int):
+
+def run_step(step_num: float, start: int, end: int):
     label, module = STEPS[step_num]
+    step_label = str(step_num) if step_num != int(step_num) else str(int(step_num))
     print(f"\n{'='*60}")
-    print(f"  STEP {step_num}: {label}")
+    print(f"  STEP {step_label}: {label}")
     print(f"  Range: {start} -> {end}")
     print(f"{'='*60}\n")
 
     t0 = time.time()
 
-    if step_num == 5:
+    if step_num in STEPS_NO_RANGE:
         module.run()
-    elif step_num in (1, 4, 6):
+    elif step_num in STEPS_WITH_IDEAS:
         module.run(start=start, end=end, ideas=cfg.IDEAS)
     else:
         module.run(start=start, end=end)
 
     elapsed = time.time() - t0
-    print(f"\n  Step {step_num} finished in {elapsed:.1f}s")
+    print(f"\n  Step {step_label} finished in {elapsed:.1f}s")
+
+
+def parse_step(value: str) -> float:
+    """Parse step values like '1', '1b', '1c', '3b' into numeric keys."""
+    mapping = {"1b": 1.1, "1c": 1.2, "3b": 3.1}
+    if value.lower() in mapping:
+        return mapping[value.lower()]
+    return float(value)
 
 
 def main():
@@ -79,14 +102,14 @@ def main():
         epilog=__doc__,
     )
     parser.add_argument(
-        "--step", type=int, action="append", choices=range(1, 10),
-        help="Run specific step(s). Can be repeated: --step 1 --step 4",
+        "--step", type=str, action="append",
+        help="Run specific step(s): 1, 1b, 1c, 2, 3, 3b, 4-9. Repeatable.",
     )
     parser.add_argument(
-        "--from-step", type=int, choices=range(1, 10), metavar="N",
-        help="Run from step N through step 9",
+        "--from-step", type=str, metavar="N",
+        help="Run from step N through step 9 (e.g. 3, 1b)",
     )
-    parser.add_argument("--all", action="store_true", help="Run all 9 steps")
+    parser.add_argument("--all", action="store_true", help="Run all 12 steps")
     parser.add_argument("--start", type=int, default=cfg.START_INDEX, help="Start index")
     parser.add_argument("--end", type=int, default=cfg.END_INDEX, help="End index")
     parser.add_argument("--list", action="store_true", help="List all steps and exit")
@@ -95,8 +118,12 @@ def main():
 
     if args.list:
         print("\nAvailable pipeline steps:\n")
-        for num, (label, _) in STEPS.items():
-            print(f"  {num}. {label}")
+        for num in STEP_ORDER:
+            label, _ = STEPS[num]
+            tag = str(num) if num != int(num) else str(int(num))
+            suffix_map = {1.1: "1b", 1.2: "1c", 3.1: "3b"}
+            tag = suffix_map.get(num, tag)
+            print(f"  {tag:>3}. {label}")
         print(f"\nDefault range: {cfg.START_INDEX} -> {cfg.END_INDEX}")
         print(f"Ideas count:   {len(cfg.IDEAS)}")
         sys.exit(0)
@@ -107,14 +134,26 @@ def main():
         sys.exit(1)
 
     if args.all:
-        steps_to_run = list(range(1, 10))
+        steps_to_run = list(STEP_ORDER)
     elif args.from_step:
-        steps_to_run = list(range(args.from_step, 10))
+        from_val = parse_step(args.from_step)
+        steps_to_run = [s for s in STEP_ORDER if s >= from_val]
     else:
-        steps_to_run = sorted(set(args.step))
+        steps_to_run = sorted(set(parse_step(s) for s in args.step))
+
+    valid_steps = set(STEPS.keys())
+    for s in steps_to_run:
+        if s not in valid_steps:
+            print(f"ERROR: Unknown step {s}. Use --list to see available steps.")
+            sys.exit(1)
+
+    step_labels = []
+    suffix_map = {1.1: "1b", 1.2: "1c", 3.1: "3b"}
+    for s in steps_to_run:
+        step_labels.append(suffix_map.get(s, str(int(s))))
 
     print(f"\n  DigiTach Pipeline")
-    print(f"  Steps: {steps_to_run}")
+    print(f"  Steps: {step_labels}")
     print(f"  Range: {args.start} -> {args.end}")
     print(f"  Ideas: {len(cfg.IDEAS)}\n")
 

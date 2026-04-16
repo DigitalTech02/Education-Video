@@ -26,12 +26,13 @@ def run(start: int = None, end: int = None):
     for idx in range(start, end + 1):
         print(f"\n[Step 7] {idx}/{end}: stitching video segments...")
 
+        vid_dir = str(cfg.FIRST_SLIDE_VIDEO_DIR)
         segments = [
-            os.path.join(str(cfg.FIRST_SLIDE_VIDEO_DIR), f"JavaScript_Function_Idea_{idx}.mp4"),
+            os.path.join(vid_dir, f"title_{idx}.mp4"),
             os.path.join(str(cfg.PDF_VIDEO_DIR), f"presentation_{idx}.mp4"),
-            cfg.MIDDLE_SLIDE_VIDEO,
+            os.path.join(vid_dir, f"transition_{idx}.mp4"),
             os.path.join(str(cfg.HTML_VIDEO_DIR), f"code_animation_{idx}_output.mp4"),
-            cfg.LAST_SLIDE_VIDEO,
+            os.path.join(vid_dir, "outro.mp4"),
         ]
 
         missing = [s for s in segments if not os.path.exists(s)]
@@ -54,7 +55,8 @@ def run(start: int = None, end: int = None):
             cfg.FFMPEG_PATH, "-y",
             "-f", "concat", "-safe", "0",
             "-i", file_list,
-            "-c", "copy",
+            "-c:v", "copy",
+            "-c:a", "aac", "-b:a", "192k", "-ar", "44100", "-ac", "2",
             output_video,
         ]
         subprocess.run(cmd, check=True)

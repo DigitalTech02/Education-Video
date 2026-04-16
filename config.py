@@ -32,13 +32,18 @@ YOUTUBE_CLIENT_SECRETS = os.getenv("YOUTUBE_CLIENT_SECRETS", str(ASSETS_DIR / "c
 YOUTUBE_TOKEN_PICKLE = os.getenv("YOUTUBE_TOKEN_PICKLE", str(ASSETS_DIR / "token.pickle"))
 CHROMEDRIVER_PATH = os.getenv("CHROMEDRIVER_PATH", "chromedriver")
 FFMPEG_PATH = os.getenv("FFMPEG_PATH", "ffmpeg")
+FFPROBE_PATH = os.getenv("FFPROBE_PATH", str(Path(os.getenv("FFMPEG_PATH", "ffprobe")).parent / "ffprobe.exe"))
 
 # ── OpenAI settings ─────────────────────────────────────────────────────────
 OPENAI_MODEL = "gpt-4o-mini"
 
+# ── Content / language ─────────────────────────────────────────────────────
+LANGUAGE = "Python"
+SERIES_TITLE = "Python Concepts"
+
 # ── Item range to process (change per batch) ────────────────────────────────
-START_INDEX = 51
-END_INDEX = 75
+START_INDEX = 1
+END_INDEX = 5
 
 # ── Typing animation settings ──────────────────────────────────────────────
 TYPING_SPEED_MS = 200          # milliseconds per character
@@ -70,11 +75,27 @@ THUMBNAIL_BASE_IMAGE = str(ASSETS_DIR / "maxresdefault.jpg")
 THUMBNAIL_OVERLAY_IMAGE = str(ASSETS_DIR / "overlay_image.png")
 THUMBNAIL_FONT = str(ASSETS_DIR / "arial.ttf")
 
+# ── OpenAI TTS settings ──────────────────────────────────────────────────────
+TTS_MODEL = "tts-1"
+TTS_VOICE = "nova"              # natural, friendly voice; alternatives: alloy, shimmer, onyx
+TTS_SPEAKING_RATE = 1.0
+BG_MUSIC_VOLUME = 0.02          # background music volume during narration (3%)
+BG_MUSIC_VOLUME_HIGH = 0.02     # background music volume during silent transitions (5% max)
+
 # ── Asset: typing sound for HTML animation ──────────────────────────────────
 TYPING_SOUND = str(PROJECT_ROOT / "typing_sound.mp3")
 
 # ── Ideas list (the content topics for this batch) ──────────────────────────
 IDEAS = [
+    "List vs Tuple - when to use which (1 simple rule)",
+    "Why sets are faster than lists (with example)",
+     "Remove duplicates using set in one line",
+    "Check membership: list vs set speed comparison",
+    "Dictionary lookup in O(1) explained simply", 
+]
+
+
+IDEAS1 = [
     "Define and use variables with different data types for versatile programming.",
     "Write conditional statements to control program flow.",
     "Implement for and while loops to iterate through data efficiently.",
@@ -100,4 +121,61 @@ IDEAS = [
     "Use regular expressions for pattern matching and text manipulation.",
     "Debug Python code effectively with print statements and tools.",
     "Write Pythonic code with idiomatic and readable practices.",
+] 
+
+
+IDEAS_VIRAL1 = [
+    "Swap two variables in one line (without temp variable)",
+    "Check if a list is empty (Pythonic way)",
+    "Reverse a string in one line",
+    "Get unique elements from a list instantly",
+    "Flatten a list in one line",
+    "Count occurrences using Counter",
+    "Find duplicates in a list quickly",
+    "Sort a dictionary by values",
+    "Merge two dictionaries in one line",
+    "Convert list to string efficiently",
+    "Remove duplicates while preserving order",
+    "Find max/min with key functions",
+    "Use zip to combine lists smartly",
+    "Loop with index using enumerate",
+    "Create dictionary from two lists",
+    "Use any() and all() like a pro",
+    "Read file in one line",
+    "Write clean one-line if-else (ternary)",
+    "Generate random numbers properly",
+    "Use f-strings for super clean formatting",
+    "Handle missing dictionary keys safely",
+    "Speed up loops using list comprehension",
+    "Check multiple conditions cleanly",
+    "Use unpacking (*args, **kwargs)",
+    "Use '_' variable in loops (hidden trick)"
+]
+
+DS_VIRAL = [
+    "List vs Tuple - when to use which (1 simple rule)",
+    "Why sets are faster than lists (with example)",
+    "Remove duplicates using set in one line",
+    "Check membership: list vs set speed comparison",
+    "Dictionary lookup in O(1) explained simply",
+    "Use defaultdict to avoid key errors",
+    "Count elements using Counter in one line",
+    "Stack using Python list (push/pop demo)",
+    "Queue using deque (why list is slow)",
+    "Fastest way to reverse a list",
+    "Slice trick every Python dev should know",
+    "Top 3 list methods you must know",
+    "Merge two lists efficiently",
+    "Sort list of tuples by second value",
+    "Find max item in dictionary",
+    "Convert list to set and back (hidden trick)",
+    "Nested dictionary access made easy",
+    "Use heapq for top K elements",
+    "Why tuple is faster than list",
+    "Memory difference: list vs tuple",
+    "Use frozenset (rare but powerful)",
+    "Use OrderedDict (when order matters)",
+    "Dictionary comprehension in one line",
+    "2D list (matrix) basics in Python",
+    "Flatten nested list in one line"
 ]

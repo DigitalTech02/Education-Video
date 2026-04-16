@@ -1,13 +1,128 @@
 """
-Step 3 – Convert presentation PDFs into videos.
+Step 3 - Generate presentation videos from slide content.
 
-Each presentation_{idx}.pdf becomes presentation_{idx}.mp4 with per-slide
-display time based on text reading time.
+Parses the cleaned explanation text into individual slides and renders them
+with a dark gradient theme, modern typography, and crossfade transitions.
+
+Each slide's duration is set to match its per-slide narration audio
+(slide_narration_{idx}_page{N}.mp3), so the voiceover always maps to
+what is on screen.  Falls back to reading-time pacing when no audio exists.
+
+After generating the video, concatenates the per-slide MP3s (with silence
+padding to match each slide's display time) into a single combined
+slide_narration_{idx}.mp3 for use in step 3b.
 """
 
 import os
+import re
+import math
+import subprocess
+import glob
+
 import config as cfg
-from pipeline.utils import pdf_to_video
+from pipeline.utils import reading_time_seconds, get_audio_duration
+from pipeline.renderer import generate_slide_video
+
+# Lines to strip from Marp-generated explanation text
+_MARP_META = re.compile(
+    r"^(marp:\s*true|paginate:\s*true|theme:\s*\w+|backgroundColor:\s*.+)$", re.I
+)
+
+
+def _parse_slides_from_text(text: str) -> list[str]:
+    """Split Marp-style explanation into individual slide texts.
+
+    Strips Marp metadata (marp:true, paginate, theme, etc.) and markdown
+    fence lines so they don't render as visible content.
+    """
+    slides: list[str] = []
+    current: list[str] = []
+    for line in text.split("\n"):
+        stripped = line.strip()
+        if stripped.startswith("---"):
+            if current:
+                slides.append("\n".join(current))
+                current = []
+            continue
+        if stripped.startswith("```"):
+            continue
+        if _MARP_META.match(stripped):
+            continue
+        current.append(line)
+    if current:
+        content = "\n".join(current).strip()
+        if content:
+            slides.append(content)
+    return [s for s in slides if s.strip()]
+
+
+def _concat_per_slide_audio(idx: int, slide_count: int,
+                            durations: list[int], content_dir: str):
+    """Concatenate per-slide MP3s into one combined file, padding each to its
+    slide's display duration with silence so the audio stays in sync."""
+    parts: list[str] = []
+    concat_dir = os.path.join(content_dir, f"_tmp_concat_{idx}")
+    os.makedirs(concat_dir, exist_ok=True)
+
+    for page_num in range(1, slide_count + 1):
+        page_mp3 = os.path.join(
+            content_dir, f"slide_narration_{idx}_page{page_num}.mp3"
+        )
+        dur = durations[page_num - 1]
+        padded = os.path.join(concat_dir, f"page{page_num}_padded.mp3")
+
+        if os.path.exists(page_mp3):
+            # Pad this clip to exactly `dur` seconds with silence
+            cmd = [
+                cfg.FFMPEG_PATH, "-y",
+                "-i", page_mp3,
+                "-af", f"apad=whole_dur={dur}",
+                "-t", str(dur),
+                "-c:a", "libmp3lame", "-b:a", "128k",
+                "-ar", "44100", "-ac", "2",
+                padded,
+            ]
+            subprocess.run(cmd, check=True,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        else:
+            # No audio for this slide -- generate silence
+            cmd = [
+                cfg.FFMPEG_PATH, "-y",
+                "-f", "lavfi", "-i",
+                f"anullsrc=channel_layout=stereo:sample_rate=44100",
+                "-t", str(dur),
+                "-c:a", "libmp3lame", "-b:a", "128k",
+                padded,
+            ]
+            subprocess.run(cmd, check=True,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        parts.append(padded)
+
+    # Concatenate all padded parts
+    list_file = os.path.join(concat_dir, "list.txt")
+    with open(list_file, "w") as f:
+        for p in parts:
+            f.write(f"file '{p}'\n")
+
+    combined = os.path.join(content_dir, f"slide_narration_{idx}.mp3")
+    cmd = [
+        cfg.FFMPEG_PATH, "-y",
+        "-f", "concat", "-safe", "0",
+        "-i", list_file,
+        "-c:a", "libmp3lame", "-b:a", "128k",
+        "-ar", "44100", "-ac", "2",
+        combined,
+    ]
+    subprocess.run(cmd, check=True,
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    # Clean up temp files
+    for p in parts:
+        os.remove(p)
+    os.remove(list_file)
+    os.rmdir(concat_dir)
+
+    print(f"  Combined narration: {combined}")
 
 
 def run(start: int = None, end: int = None):
@@ -18,15 +133,56 @@ def run(start: int = None, end: int = None):
     os.makedirs(out_dir, exist_ok=True)
 
     for idx in range(start, end + 1):
-        pdf_file = os.path.join(content_dir, f"presentation_{idx}.pdf")
+        expl_file = os.path.join(content_dir, f"cleaned_js_explanation_{idx}.txt")
         video_file = os.path.join(out_dir, f"presentation_{idx}.mp4")
 
-        if not os.path.exists(pdf_file):
-            print(f"[Step 3] Skipping {idx}: PDF not found")
+        if not os.path.exists(expl_file):
+            print(f"[Step 3] Skipping {idx}: explanation file not found")
             continue
 
-        print(f"\n[Step 3] {idx}/{end}: converting presentation PDF -> video")
-        pdf_to_video(pdf_file, video_file)
+        print(f"\n[Step 3] {idx}/{end}: rendering presentation video...")
+
+        with open(expl_file, "r", encoding="utf-8") as f:
+            text = f.read()
+
+        slides = _parse_slides_from_text(text)
+        if not slides:
+            print(f"  Skipping {idx}: no slides parsed")
+            continue
+
+        print(f"  {len(slides)} slides parsed")
+
+        # Determine per-slide durations from their individual narration MP3s
+        durations: list[int] = []
+        has_per_slide_audio = False
+
+        for page_num in range(1, len(slides) + 1):
+            page_mp3 = os.path.join(
+                content_dir, f"slide_narration_{idx}_page{page_num}.mp3"
+            )
+            reading_dur = reading_time_seconds(slides[page_num - 1])
+
+            if os.path.exists(page_mp3):
+                audio_dur = get_audio_duration(page_mp3)
+                dur = max(reading_dur, math.ceil(audio_dur) + 1)
+                has_per_slide_audio = True
+            else:
+                dur = reading_dur
+
+            durations.append(dur)
+
+        total = sum(durations)
+        if has_per_slide_audio:
+            print(f"  Per-slide audio pacing: {total}s total")
+        else:
+            print(f"  Reading-time pacing: {total}s total")
+
+        generate_slide_video(slides, video_file, durations=durations)
+        print(f"  Saved: {video_file}")
+
+        # Concatenate per-slide audio into one combined file for step 3b
+        if has_per_slide_audio:
+            _concat_per_slide_audio(idx, len(slides), durations, content_dir)
 
     print("\n[Step 3] Complete.")
 
