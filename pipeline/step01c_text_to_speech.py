@@ -4,6 +4,9 @@ Step 1c - Convert narration scripts to audio via OpenAI TTS.
 Converts per-slide narration files (slide_narration_{idx}_page{N}.txt)
 and the code narration file (code_narration_{idx}.txt) to MP3 audio.
 
+OpenAI Speech API limits `input` to 4096 characters; long scripts are split
+into chunks, synthesized, then concatenated with ffmpeg.
+
 Output:
   - slide_narration_{idx}_page{N}.mp3  (one per slide)
   - code_narration_{idx}.mp3
@@ -11,20 +14,133 @@ Output:
 
 import os
 import glob
-from openai import OpenAI
+import shutil
+import subprocess
+import tempfile
+import time
+
+from openai import APIConnectionError, APITimeoutError, OpenAI, RateLimitError
 
 import config as cfg
 
+# API hard limit is 4096; stay under for safety margin
+TTS_MAX_INPUT_CHARS = 4000
 
-def _synthesize(client: OpenAI, text: str, output_file: str):
-    """Convert plain text to MP3 via OpenAI TTS."""
-    response = client.audio.speech.create(
-        model=cfg.TTS_MODEL,
-        voice=cfg.TTS_VOICE,
-        speed=cfg.TTS_SPEAKING_RATE,
-        input=text,
+# Transient DNS / network drops (e.g. getaddrinfo failed) — retry with backoff
+TTS_MAX_RETRIES = 6
+TTS_RETRY_BASE_SEC = 2.0
+
+
+def _chunks_for_tts(text: str, max_chars: int = TTS_MAX_INPUT_CHARS) -> list[str]:
+    """Split text into segments each under max_chars, preferring paragraph/sentence breaks."""
+    text = text.strip()
+    if not text:
+        return []
+    if len(text) <= max_chars:
+        return [text]
+    chunks: list[str] = []
+    remaining = text
+    while remaining:
+        if len(remaining) <= max_chars:
+            chunks.append(remaining)
+            break
+        window = remaining[:max_chars]
+        cut = window.rfind("\n\n")
+        if cut < max_chars // 3:
+            cut = window.rfind("\n")
+        if cut < max_chars // 3:
+            cut = window.rfind(". ")
+        if cut < max_chars // 3:
+            cut = window.rfind(" ")
+        if cut <= 0:
+            cut = max_chars
+        piece = remaining[:cut].strip()
+        remaining = remaining[cut:].strip()
+        if piece:
+            chunks.append(piece)
+    return chunks
+
+
+def _synthesize(client: OpenAI, text: str, output_file: str) -> None:
+    """Convert plain text to MP3 via OpenAI TTS (single request; text must be short)."""
+    last_err: Exception | None = None
+    for attempt in range(TTS_MAX_RETRIES):
+        try:
+            response = client.audio.speech.create(
+                model=cfg.TTS_MODEL,
+                voice=cfg.TTS_VOICE,
+                speed=cfg.TTS_SPEAKING_RATE,
+                input=text,
+            )
+            response.stream_to_file(output_file)
+            return
+        except (APIConnectionError, APITimeoutError, RateLimitError) as e:
+            last_err = e
+            if attempt >= TTS_MAX_RETRIES - 1:
+                break
+            wait = TTS_RETRY_BASE_SEC * (2**attempt)
+            print(
+                f"  TTS transient error ({type(e).__name__}), "
+                f"retry {attempt + 2}/{TTS_MAX_RETRIES} in {wait:.0f}s..."
+            )
+            time.sleep(wait)
+    assert last_err is not None
+    raise last_err
+
+
+def _concat_mp3s(part_files: list[str], output_file: str) -> None:
+    """Concatenate MP3 segments with ffmpeg (audio concat filter; re-encodes)."""
+    n = len(part_files)
+    if n == 0:
+        return
+    if n == 1:
+        shutil.copy2(part_files[0], output_file)
+        return
+    cmd = [cfg.FFMPEG_PATH, "-y"]
+    for p in part_files:
+        cmd.extend(["-i", p])
+    ins = "".join(f"[{i}:a]" for i in range(n))
+    filt = f"{ins}concat=n={n}:v=0:a=1[aout]"
+    cmd.extend(
+        [
+            "-filter_complex",
+            filt,
+            "-map",
+            "[aout]",
+            "-c:a",
+            "libmp3lame",
+            "-b:a",
+            "128k",
+            output_file,
+        ]
     )
-    response.stream_to_file(output_file)
+    subprocess.run(
+        cmd,
+        check=True,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+
+
+def synthesize_to_mp3(client: OpenAI, text: str, output_file: str) -> int:
+    """TTS for arbitrary length: chunks if needed, then concatenates. Returns chunk count."""
+    chunks = _chunks_for_tts(text)
+    if not chunks:
+        return 0
+    if len(chunks) == 1:
+        _synthesize(client, chunks[0], output_file)
+        return 1
+    tmpdir = tempfile.mkdtemp(prefix="tts_chunk_")
+    try:
+        part_paths = []
+        for i, ch in enumerate(chunks):
+            part = os.path.join(tmpdir, f"part{i:03d}.mp3")
+            _synthesize(client, ch, part)
+            part_paths.append(part)
+        _concat_mp3s(part_paths, output_file)
+        return len(chunks)
+    finally:
+        shutil.rmtree(tmpdir, ignore_errors=True)
 
 
 def run(start: int = None, end: int = None):
@@ -48,9 +164,10 @@ def run(start: int = None, end: int = None):
             if not text:
                 print(f"  Skipping {os.path.basename(txt_file)}: empty")
                 continue
-            _synthesize(client, text, mp3_file)
+            nchunks = synthesize_to_mp3(client, text, mp3_file)
             size_kb = os.path.getsize(mp3_file) / 1024
-            print(f"  {os.path.basename(mp3_file)} ({size_kb:.0f} KB)")
+            extra = f" [{nchunks} TTS segments]" if nchunks > 1 else ""
+            print(f"  {os.path.basename(mp3_file)} ({size_kb:.0f} KB){extra}")
 
         if not page_files:
             print(f"  No per-slide narration files found for {idx}")
@@ -62,9 +179,10 @@ def run(start: int = None, end: int = None):
             with open(code_txt, "r", encoding="utf-8") as f:
                 text = f.read().strip()
             if text:
-                _synthesize(client, text, code_mp3)
+                nchunks = synthesize_to_mp3(client, text, code_mp3)
                 size_kb = os.path.getsize(code_mp3) / 1024
-                print(f"  code_narration_{idx}.mp3 ({size_kb:.0f} KB)")
+                extra = f" [{nchunks} TTS segments]" if nchunks > 1 else ""
+                print(f"  code_narration_{idx}.mp3 ({size_kb:.0f} KB){extra}")
 
     print("\n[Step 1c] Complete.")
 
