@@ -184,6 +184,9 @@ class VideoWriter:
         if self._tmp_path == self.final_path:
             tmp = self.final_path + ".tmp_cv.mp4"
             import os
+            # Windows: rename fails if tmp already exists (e.g. interrupted prior run).
+            if os.path.exists(tmp):
+                os.remove(tmp)
             os.rename(self.final_path, tmp)
             cmd = [
                 cfg.FFMPEG_PATH, "-y", "-i", tmp,
@@ -322,7 +325,12 @@ SLIDE_LINE_SPACING = 14
 
 
 def _parse_slide_content(text: str) -> list[dict]:
-    """Parse Marp-style text into a list of content elements."""
+    """Parse Marp-style text into a list of content elements.
+
+    Recognises sub-bullets (lines that start with whitespace + '- ') and
+    preserves inline code (backtick) and bold (**) markers for the renderer.
+    """
+    import re as _re
     elements = []
     for line in text.split("\n"):
         stripped = line.strip()
@@ -334,81 +342,202 @@ def _parse_slide_content(text: str) -> list[dict]:
             elements.append({"type": "h2", "text": stripped[3:]})
         elif stripped.startswith("### "):
             elements.append({"type": "h3", "text": stripped[4:]})
-        elif stripped.startswith("- ") or stripped.startswith("* "):
-            elements.append({"type": "bullet", "text": stripped[2:]})
         elif stripped.startswith("```"):
             elements.append({"type": "code_fence", "text": stripped})
+        elif _re.match(r"^\s{2,}[-*]\s", line):
+            elements.append({"type": "sub_bullet", "text": stripped.lstrip("-* ")})
+        elif stripped.startswith("- ") or stripped.startswith("* "):
+            elements.append({"type": "bullet", "text": stripped[2:]})
         else:
             elements.append({"type": "body", "text": stripped})
     return elements
 
 
+def _estimate_slide_height(elements: list[dict], scale: float = 1.0) -> int:
+    """Rough estimate of total rendered height for content-fitting."""
+    y = SLIDE_MARGIN_TOP
+    lh = int(38 * scale)
+    sp = int(SLIDE_LINE_SPACING * scale)
+    in_code = False
+    for elem in elements:
+        if elem["type"] == "code_fence":
+            in_code = not in_code
+            continue
+        if in_code:
+            y += int(36 * scale)
+            continue
+        if elem["type"] == "h1":
+            y += int(102 * scale)
+        elif elem["type"] == "h2":
+            y += int(56 * scale)
+        elif elem["type"] == "h3":
+            y += int(46 * scale)
+        elif elem["type"] == "sub_bullet":
+            y += lh + sp
+        else:
+            words = elem["text"].split()
+            est_lines = max(1, len(words) // 10)
+            y += lh * est_lines + sp
+    return y
+
+
+def _draw_rich_text(draw: ImageDraw.Draw, text: str, x: int, y: int,
+                    body_font, bold_font, code_font, fill: tuple,
+                    max_width: int) -> int:
+    """Draw text with inline `code` and **bold** spans. Returns lines used."""
+    import re as _re
+    segments = _re.split(r"(`[^`]+`|\*\*[^*]+\*\*)", text)
+    line = ""
+    cx, cy = x, y
+    lines = 1
+    line_height = 38
+
+    for seg in segments:
+        if not seg:
+            continue
+        if seg.startswith("`") and seg.endswith("`"):
+            word_text = seg[1:-1]
+            word_font = code_font
+            word_fill = (152, 195, 121)
+            is_code = True
+        elif seg.startswith("**") and seg.endswith("**"):
+            word_text = seg[2:-2]
+            word_font = bold_font
+            word_fill = (255, 255, 255)
+            is_code = False
+        else:
+            word_text = seg
+            word_font = body_font
+            word_fill = fill
+            is_code = False
+
+        words = word_text.split()
+        for w in words:
+            ww = word_font.getlength(w + " ")
+            if cx + ww > x + max_width and cx > x:
+                cy += line_height
+                cx = x
+                lines += 1
+            if is_code:
+                pad = 4
+                tw = word_font.getlength(w)
+                badge_top = cy + 2
+                badge_bot = cy + line_height - 6
+                draw.rounded_rectangle(
+                    [cx - pad, badge_top, cx + tw + pad, badge_bot],
+                    radius=4, fill=(45, 45, 55)
+                )
+                text_y = badge_top + (badge_bot - badge_top - word_font.size) // 2
+                draw.text((cx, text_y), w, fill=word_fill, font=word_font)
+            else:
+                draw.text((cx, cy), w, fill=word_fill, font=word_font)
+            cx += word_font.getlength(w + " ")
+
+    return lines
+
+
 def render_slide(text: str, slide_num: int = 0,
                  total_slides: int = 0) -> Image.Image:
-    """Render a presentation slide with modern dark theme."""
+    """Render a presentation slide with modern dark theme.
+
+    Supports sub-bullets, inline code (backticks), and bold (**) markers.
+    Auto-scales font sizes when content would overflow the slide.
+    """
     img = _gradient_bg_fast()
     draw = ImageDraw.Draw(img)
 
-    # Accent line at top
     draw.rectangle([0, 0, WIDTH, 4], fill=ACCENT)
 
-    h1_font = _font(UI_BOLD, 52)
-    h2_font = _font(UI_BOLD, 40)
-    h3_font = _font(UI_BOLD, 32)
-    body_font = _font(UI_FONT, 28)
-    code_font = _font(MONO_FONT, 22)
-
     elements = _parse_slide_content(text)
+
+    usable_height = HEIGHT - SLIDE_MARGIN_TOP - 60
+    est = _estimate_slide_height(elements)
+    scale = min(1.0, usable_height / max(est, 1))
+    scale = max(scale, 0.65)
+
+    h1_size = int(52 * scale)
+    h2_size = int(40 * scale)
+    h3_size = int(32 * scale)
+    body_size = int(28 * scale)
+    code_size = int(22 * scale)
+    line_height = int(38 * scale)
+    spacing = int(SLIDE_LINE_SPACING * scale)
+
+    h1_font = _font(UI_BOLD, h1_size)
+    h2_font = _font(UI_BOLD, h2_size)
+    h3_font = _font(UI_BOLD, h3_size)
+    body_font = _font(UI_FONT, body_size)
+    bold_font = _font(UI_BOLD, body_size)
+    code_font = _font(MONO_FONT, code_size)
+
+    SUB_INDENT = 48
     y = SLIDE_MARGIN_TOP
     in_code_block = False
+    avail_w = WIDTH - SLIDE_MARGIN_X * 2
 
     for elem in elements:
+        if y > HEIGHT - 50:
+            break
+
         if elem["type"] == "code_fence":
             in_code_block = not in_code_block
             continue
 
         if in_code_block:
+            code_h = int(30 * scale)
             draw.rounded_rectangle(
                 [SLIDE_MARGIN_X - 16, y - 4,
-                 WIDTH - SLIDE_MARGIN_X + 16, y + 30],
+                 WIDTH - SLIDE_MARGIN_X + 16, y + code_h],
                 radius=6, fill=(45, 45, 55)
             )
             draw.text((SLIDE_MARGIN_X, y), elem["text"],
                       fill=(152, 195, 121), font=code_font)
-            y += 36
+            y += code_h + 6
             continue
 
         if elem["type"] == "h1":
             draw.text((SLIDE_MARGIN_X, y), elem["text"],
                       fill=(255, 255, 255), font=h1_font)
-            y += 72
+            y += h1_size + int(20 * scale)
             draw.rectangle([SLIDE_MARGIN_X, y, SLIDE_MARGIN_X + 120, y + 3],
                            fill=ACCENT)
-            y += 30
+            y += int(30 * scale)
+
         elif elem["type"] == "h2":
             draw.text((SLIDE_MARGIN_X, y), elem["text"],
                       fill=(220, 220, 240), font=h2_font)
-            y += 56
+            y += h2_size + int(16 * scale)
+
         elif elem["type"] == "h3":
             draw.text((SLIDE_MARGIN_X, y), elem["text"],
                       fill=(200, 200, 220), font=h3_font)
-            y += 46
-        elif elem["type"] == "bullet":
-            draw.ellipse([SLIDE_MARGIN_X, y + 10, SLIDE_MARGIN_X + 10, y + 20],
-                         fill=ACCENT)
-            _draw_wrapped(draw, elem["text"], SLIDE_MARGIN_X + 24, y,
-                          body_font, TEXT_DEFAULT, WIDTH - SLIDE_MARGIN_X * 2 - 24)
-            line_count = _wrap_line_count(draw, elem["text"], body_font,
-                                         WIDTH - SLIDE_MARGIN_X * 2 - 24)
-            y += 38 * max(line_count, 1) + SLIDE_LINE_SPACING
-        else:
-            _draw_wrapped(draw, elem["text"], SLIDE_MARGIN_X, y,
-                          body_font, TEXT_DEFAULT, WIDTH - SLIDE_MARGIN_X * 2)
-            line_count = _wrap_line_count(draw, elem["text"], body_font,
-                                         WIDTH - SLIDE_MARGIN_X * 2)
-            y += 38 * max(line_count, 1) + SLIDE_LINE_SPACING
+            y += h3_size + int(14 * scale)
 
-    # Slide counter
+        elif elem["type"] == "sub_bullet":
+            sx = SLIDE_MARGIN_X + SUB_INDENT
+            dot_y = y + int(body_size * 0.35)
+            draw.rectangle([sx, dot_y, sx + 6, dot_y + 6], fill=(120, 160, 200))
+            lc = _draw_rich_text(draw, elem["text"], sx + 18, y,
+                                 body_font, bold_font, code_font,
+                                 (180, 180, 200), avail_w - SUB_INDENT - 18)
+            y += line_height * max(lc, 1) + spacing
+
+        elif elem["type"] == "bullet":
+            dot_y = y + int(body_size * 0.35)
+            draw.ellipse([SLIDE_MARGIN_X, dot_y,
+                          SLIDE_MARGIN_X + 10, dot_y + 10],
+                         fill=ACCENT)
+            lc = _draw_rich_text(draw, elem["text"], SLIDE_MARGIN_X + 24, y,
+                                 body_font, bold_font, code_font,
+                                 TEXT_DEFAULT, avail_w - 24)
+            y += line_height * max(lc, 1) + spacing
+
+        else:
+            lc = _draw_rich_text(draw, elem["text"], SLIDE_MARGIN_X, y,
+                                 body_font, bold_font, code_font,
+                                 TEXT_DEFAULT, avail_w)
+            y += line_height * max(lc, 1) + spacing
+
     if total_slides > 0:
         counter = f"{slide_num}/{total_slides}"
         cf = _font(UI_LIGHT, 18)

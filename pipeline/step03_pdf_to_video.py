@@ -152,6 +152,29 @@ def run(start: int = None, end: int = None):
 
         print(f"  {len(slides)} slides parsed")
 
+        # Load enriched slide visuals (if available) for richer on-screen content
+        render_slides: list[str] = []
+        for page_num in range(1, len(slides) + 1):
+            enriched_path = os.path.join(
+                content_dir, f"enriched_slide_{idx}_page{page_num}.txt"
+            )
+            if os.path.exists(enriched_path):
+                with open(enriched_path, "r", encoding="utf-8") as ef:
+                    enriched_text = ef.read().strip()
+                if enriched_text:
+                    render_slides.append(enriched_text)
+                else:
+                    render_slides.append(slides[page_num - 1])
+            else:
+                render_slides.append(slides[page_num - 1])
+
+        enriched_count = sum(
+            1 for p in range(len(slides))
+            if os.path.exists(os.path.join(content_dir, f"enriched_slide_{idx}_page{p+1}.txt"))
+        )
+        if enriched_count:
+            print(f"  Using enriched visuals for {enriched_count}/{len(slides)} slides")
+
         # Determine per-slide durations from their individual narration MP3s
         durations: list[int] = []
         has_per_slide_audio = False
@@ -160,7 +183,7 @@ def run(start: int = None, end: int = None):
             page_mp3 = os.path.join(
                 content_dir, f"slide_narration_{idx}_page{page_num}.mp3"
             )
-            reading_dur = reading_time_seconds(slides[page_num - 1])
+            reading_dur = reading_time_seconds(render_slides[page_num - 1])
 
             if os.path.exists(page_mp3):
                 audio_dur = get_audio_duration(page_mp3)
@@ -177,7 +200,7 @@ def run(start: int = None, end: int = None):
         else:
             print(f"  Reading-time pacing: {total}s total")
 
-        generate_slide_video(slides, video_file, durations=durations)
+        generate_slide_video(render_slides, video_file, durations=durations)
         print(f"  Saved: {video_file}")
 
         # Concatenate per-slide audio into one combined file for step 3b

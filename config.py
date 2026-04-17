@@ -36,14 +36,16 @@ FFPROBE_PATH = os.getenv("FFPROBE_PATH", str(Path(os.getenv("FFMPEG_PATH", "ffpr
 
 # ── OpenAI settings ─────────────────────────────────────────────────────────
 OPENAI_MODEL = "gpt-4o-mini"
+# Step 1b (slide + code narration): use a stronger model for denser, pro voiceover
+OPENAI_NARRATION_MODEL = os.getenv("OPENAI_NARRATION_MODEL", "gpt-4o")
 
 # ── Content / language ─────────────────────────────────────────────────────
 LANGUAGE = "Python"
 SERIES_TITLE = "Python Concepts"
 
 # ── Item range to process (change per batch) ────────────────────────────────
-START_INDEX = 1
-END_INDEX = 5
+START_INDEX = 8
+END_INDEX = 9
 
 # ── Typing animation settings ──────────────────────────────────────────────
 TYPING_SPEED_MS = 200          # milliseconds per character
@@ -87,11 +89,8 @@ TYPING_SOUND = str(PROJECT_ROOT / "typing_sound.mp3")
 
 # ── Ideas list (the content topics for this batch) ──────────────────────────
 IDEAS = [
-    "List vs Tuple - when to use which (1 simple rule)",
-    "Why sets are faster than lists (with example)",
-     "Remove duplicates using set in one line",
-    "Check membership: list vs set speed comparison",
-    "Dictionary lookup in O(1) explained simply", 
+    "Stack using Python list (push/pop demo)",
+    "Queue using deque (why list is slow)", 
 ]
 
 
