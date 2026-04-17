@@ -29,19 +29,26 @@ def _has_audio_stream(video_path: str) -> bool:
     return "audio" in result.stdout
 
 
+def _pick_music(idx: int) -> str:
+    """Rotate through available music tracks."""
+    tracks = getattr(cfg, "MUSIC_TRACKS", [])
+    if not tracks:
+        return cfg.BACKGROUND_MUSIC
+    return tracks[idx % len(tracks)]
+
+
 def run(start: int = None, end: int = None):
     start = start or cfg.START_INDEX
     end = end or cfg.END_INDEX
     stitch_dir = str(cfg.STITCH_DIR)
     out_dir = str(cfg.FINAL_DIR)
-    music_file = cfg.BACKGROUND_MUSIC
     vol_low = cfg.BG_MUSIC_VOLUME
     vol_high = cfg.BG_MUSIC_VOLUME_HIGH
     os.makedirs(out_dir, exist_ok=True)
 
-    if not os.path.exists(music_file):
-        print(f"[Step 8] ERROR: background music not found: {music_file}")
-        return
+    music_disabled = (vol_low <= 0 and vol_high <= 0)
+    if music_disabled:
+        print("[Step 8] Background music disabled (volume = 0). Copying stitched videos as-is.")
 
     for idx in range(start, end + 1):
         video_name = f"stitched_video_set_{idx}.mp4"
@@ -52,12 +59,25 @@ def run(start: int = None, end: int = None):
             print(f"[Step 8] Skipping {idx}: stitched video not found")
             continue
 
+        if music_disabled:
+            import shutil
+            shutil.copy2(video_path, output_path)
+            print(f"  Copied: {output_path}")
+            continue
+
+        music_file = _pick_music(idx)
+        if not os.path.exists(music_file):
+            print(f"[Step 8] ERROR: music not found: {music_file}")
+            continue
+
         print(f"\n[Step 8] {idx}/{end}: adding background music with ducking...")
+        print(f"  Track: {os.path.basename(music_file)}")
 
         if _has_audio_stream(video_path):
-            # Narration present: use sidechaincompress for automatic ducking.
-            # The narration signal controls the compressor on the music track,
-            # lowering music volume when speech is detected.
+            # Narration present: sidechain-compress the music so it ducks
+            # when speech is detected.  normalize=0 prevents amix from
+            # boosting the music back up — this was causing the music to
+            # be disproportionately loud even at very low volume settings.
             cmd = [
                 cfg.FFMPEG_PATH, "-y",
                 "-i", video_path,
@@ -67,10 +87,11 @@ def run(start: int = None, end: int = None):
                 (
                     f"[0:a]aresample=44100,aformat=channel_layouts=stereo[narr];"
                     f"[1:a]aresample=44100,aformat=channel_layouts=stereo,"
-                    f"volume={vol_high}[bg];"
+                    f"volume={vol_low}[bg];"
                     f"[bg][narr]sidechaincompress="
-                    f"threshold=0.02:ratio=6:attack=200:release=1000:level_sc=1[ducked];"
-                    f"[narr][ducked]amix=inputs=2:duration=first:dropout_transition=9999[aout]"
+                    f"threshold=0.02:ratio=8:attack=200:release=1000:level_sc=1[ducked];"
+                    f"[narr][ducked]amix=inputs=2:duration=first"
+                    f":dropout_transition=9999:normalize=0[aout]"
                 ),
                 "-map", "0:v:0",
                 "-map", "[aout]",
@@ -80,13 +101,18 @@ def run(start: int = None, end: int = None):
                 "-movflags", "+faststart",
                 output_path,
             ]
-            print(f"  Mixing with sidechain ducking (narration detected)")
+            print(f"  Mixing with sidechain ducking (vol={vol_low})")
         else:
+            # No narration: apply volume control so music isn't raw full volume
             cmd = [
                 cfg.FFMPEG_PATH, "-y",
                 "-i", video_path,
                 "-stream_loop", "-1",
                 "-i", music_file,
+                "-filter_complex",
+                f"[1:a]volume={vol_high}[bg]",
+                "-map", "0:v:0",
+                "-map", "[bg]",
                 "-shortest",
                 "-c:v", "copy",
                 "-c:a", "aac",
@@ -94,7 +120,7 @@ def run(start: int = None, end: int = None):
                 "-movflags", "+faststart",
                 output_path,
             ]
-            print(f"  Adding background music only (no narration)")
+            print(f"  Adding background music only (vol={vol_high})")
 
         subprocess.run(cmd, check=True)
         print(f"  Saved: {output_path}")

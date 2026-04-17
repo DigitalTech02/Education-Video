@@ -9,6 +9,8 @@ For each idea, this step produces:
   - presentation_{idx}.md          (Marp slide deck)
   - presentation_{idx}.pdf         (rendered by Marp CLI)
   - code_animation_{idx}.html      (typing-animation HTML page)
+  - expected_output_{idx}.txt      (simulated console output for code demo)
+  - thumbnail_hook_{idx}.txt       (3-word thumbnail hook for step 5)
 """
 
 import os
@@ -24,6 +26,11 @@ def _ask_gpt(client: OpenAI, prompt: str) -> str:
         messages=[{"role": "user", "content": prompt}],
     )
     return resp.choices[0].message.content
+
+
+def _style_variant(idx: int) -> str:
+    variants = cfg.CONTENT_STYLE_VARIANTS
+    return variants[idx % len(variants)]
 
 
 def _build_html(code_file: str, html_file: str):
@@ -157,16 +164,40 @@ def run(start: int = None, end: int = None, ideas: list[str] = None):
 
         print(f"\n[Step 1] {idx}/{end}: {idea[:60]}...")
 
+        style = _style_variant(idx)
+
         code_prompt = (
-            f"Create a Python concept or function for: {idea} "
-            "Provide only code and example usage."
+            f"Create a {cfg.LANGUAGE} concept or function for: {idea}\n\n"
+            f"Creative angle: {style}\n\n"
+            f"Requirements:\n"
+            f"- Keep the code under 30 lines (concise for a video demo)\n"
+            f"- Include a brief real-world mini-scenario as a comment at the top\n"
+            f"- Show a common mistake or gotcha in a comment (e.g. '# Wrong way:' "
+            f"followed by '# Right way:')\n"
+            f"- End with a clear example usage that prints output\n"
+            f"- Use descriptive variable names, not x/y/z\n"
+            f"- Output ONLY the code, no explanations outside code comments"
         )
         expl_prompt = (
-            f"Explain the following idea, concept and logic in a beginner-friendly "
-            f"presentation format: {idea} "
-            "Include headings, bullet points, and relevant explanation. "
-            "This file should be Marp framework presentation friendly style, "
-            "do not include Questions slide, before every slide include ---"
+            f"Create a Marp-framework slide deck for a YouTube tutorial on: {idea}\n\n"
+            f"Creative angle: {style}\n\n"
+            f"Structure each slide with --- separators. Follow this arc:\n"
+            f"1. HOOK slide: Start with a surprising fact, question, or relatable problem\n"
+            f"2. PROBLEM slide: Show why this matters with a real scenario\n"
+            f"3. CONCEPT slides (2-3): Explain with an analogy or visual description, "
+            f"use bullet points and inline `code`\n"
+            f"4. CODE DEMO slide: Show the key code with ```python fenced blocks\n"
+            f"5. GOTCHA slide: One common mistake and how to avoid it\n"
+            f"6. TAKEAWAY slide: 3 bullet summary + a mini-challenge for the viewer\n\n"
+            f"Rules:\n"
+            f"- Do NOT use filler like 'In this presentation we will...'\n"
+            f"- Do NOT include a Questions slide\n"
+            f"- Each slide should have 4-8 lines of content\n"
+            f"- Use ## for slide titles, - for bullets, `code` for inline code\n"
+            f"- Before every slide include ---\n"
+            f"- Include a 'Did You Know?' or 'Interview Tip' callout on one slide "
+            f"(prefix with '> ' blockquote)\n"
+            f"- Output ONLY the slide deck markdown, nothing else"
         )
 
         raw_code = _ask_gpt(client, code_prompt)
@@ -191,6 +222,29 @@ def run(start: int = None, end: int = None, ideas: list[str] = None):
         marp_md_to_pdf(md_file)
 
         _build_html(clean_code_file, html_file)
+
+        # Generate expected output for the code demo (used by code editor renderer)
+        output_prompt = (
+            f"Given this {cfg.LANGUAGE} code:\n```\n{raw_code}\n```\n\n"
+            f"Show ONLY the expected console output when this code runs. "
+            f"No explanations, just the raw output lines. Keep it under 5 lines."
+        )
+        expected_output = _ask_gpt(client, output_prompt)
+        output_file = os.path.join(out, f"expected_output_{idx}.txt")
+        with open(output_file, "w", encoding="utf-8") as f:
+            f.write(expected_output.strip() + "\n")
+
+        # Generate thumbnail hook (3-word max punchy text)
+        hook_prompt = (
+            f"Generate a 2-4 word punchy thumbnail hook for a YouTube video about: {idea}\n"
+            f"Make it provocative or curiosity-driven. Examples: 'STOP Using Lists!', "
+            f"'10x Faster Code', 'Python Hidden Trick'\n"
+            f"Output ONLY the hook text in ALL CAPS, nothing else."
+        )
+        hook = _ask_gpt(client, hook_prompt)
+        hook_file = os.path.join(out, f"thumbnail_hook_{idx}.txt")
+        with open(hook_file, "w", encoding="utf-8") as f:
+            f.write(hook.strip() + "\n")
 
         print(f"  Created content files for idea #{idx}")
 

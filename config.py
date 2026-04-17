@@ -44,8 +44,8 @@ LANGUAGE = "Python"
 SERIES_TITLE = "Python Concepts"
 
 # ── Item range to process (change per batch) ────────────────────────────────
-START_INDEX = 8
-END_INDEX = 9
+START_INDEX = 12
+END_INDEX = 12
 
 # ── Typing animation settings ──────────────────────────────────────────────
 TYPING_SPEED_MS = 200          # milliseconds per character
@@ -81,16 +81,51 @@ THUMBNAIL_FONT = str(ASSETS_DIR / "arial.ttf")
 TTS_MODEL = "tts-1"
 TTS_VOICE = "nova"              # natural, friendly voice; alternatives: alloy, shimmer, onyx
 TTS_SPEAKING_RATE = 1.0
-BG_MUSIC_VOLUME = 0.02          # background music volume during narration (3%)
-BG_MUSIC_VOLUME_HIGH = 0.02     # background music volume during silent transitions (5% max)
+BG_MUSIC_VOLUME = 0.0             # 0 = no background music (disabled)
+BG_MUSIC_VOLUME_HIGH = 0.0        # 0 = no background music (disabled)
 
 # ── Asset: typing sound for HTML animation ──────────────────────────────────
 TYPING_SOUND = str(PROJECT_ROOT / "typing_sound.mp3")
 
+# ── Content style variants (rotated per video to avoid repetition) ──────────
+CONTENT_STYLE_VARIANTS = [
+    "Use a real-world analogy (cooking, building, sports) to explain the core idea.",
+    "Frame it as a common interview question and walk through the answer.",
+    "Start with a 'bad code' example and refactor it into the clean version.",
+    "Explain it as if you are pair-programming with a junior developer.",
+    "Present it as a 'Did You Know?' fun fact that surprises viewers.",
+    "Compare it to how another language does it, highlighting Python's elegance.",
+    "Show a common bug caused by misunderstanding this concept, then fix it.",
+    "Frame it as a performance tip with before/after timing comparison.",
+]
+
+# ── Accent colour palette (rotated per slide or per video) ──────────────────
+ACCENT_PALETTE = [
+    (97, 218, 251),    # cyan
+    (255, 107, 107),   # coral red
+    (78, 205, 196),    # teal
+    (255, 195, 0),     # amber
+    (162, 155, 254),   # lavender
+    (0, 210, 150),     # emerald
+]
+
+# ── Slide gradient themes (rotated per video batch) ─────────────────────────
+SLIDE_THEMES = [
+    {"top": (24, 24, 36),  "bot": (40, 40, 60),  "name": "midnight"},
+    {"top": (15, 25, 40),  "bot": (25, 50, 65),  "name": "ocean"},
+    {"top": (30, 15, 40),  "bot": (50, 30, 60),  "name": "purple_haze"},
+    {"top": (20, 30, 25),  "bot": (35, 55, 45),  "name": "forest"},
+    {"top": (35, 20, 20),  "bot": (55, 35, 40),  "name": "ember"},
+]
+
+# ── Background music tracks (rotated per video) ────────────────────────────
+MUSIC_TRACKS = [
+    str(ASSETS_DIR / "Quiet_Reflections.mp3"),
+]
+
 # ── Ideas list (the content topics for this batch) ──────────────────────────
 IDEAS = [
-    "Stack using Python list (push/pop demo)",
-    "Queue using deque (why list is slow)", 
+    "Lets learn Radix Sort in Python",
 ]
 
 

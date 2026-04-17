@@ -45,16 +45,22 @@ def _authenticate():
     return build("youtube", "v3", credentials=creds)
 
 
-def _parse_metadata(filepath: str) -> tuple[str, str]:
+def _parse_metadata(filepath: str) -> tuple[str, str, list[str]]:
     title, description = "", ""
+    tags = ["python", "programming", "tutorial", "coding"]
     try:
         with open(filepath, "r", encoding="utf-8") as f:
             lines = f.readlines()
         for i, line in enumerate(lines):
             if line.startswith("Title:"):
                 title = line.replace("Title:", "").strip().strip('"')
+            elif line.startswith("Tags:"):
+                raw_tags = line.replace("Tags:", "").strip()
+                parsed = [t.strip() for t in raw_tags.split(",") if t.strip()]
+                if parsed:
+                    tags = parsed
             elif line.startswith("Description:"):
-                desc_lines = []
+                desc_lines = [line.replace("Description:", "").strip()]
                 for dl in lines[i + 1:]:
                     if dl.strip() == "---":
                         break
@@ -66,7 +72,7 @@ def _parse_metadata(filepath: str) -> tuple[str, str]:
         description = re.sub(r"\s+$", "", description)
     except FileNotFoundError:
         print(f"  WARNING: metadata file not found: {filepath}")
-    return title, description
+    return title, description, tags
 
 
 def run(start: int = None, end: int = None):
@@ -87,7 +93,7 @@ def run(start: int = None, end: int = None):
             print(f"[Step 9] Skipping {idx}: final video not found")
             continue
 
-        title, description = _parse_metadata(meta_file)
+        title, description, tags = _parse_metadata(meta_file)
         if not title:
             print(f"[Step 9] Skipping {idx}: no title in metadata")
             continue
@@ -98,10 +104,10 @@ def run(start: int = None, end: int = None):
             "snippet": {
                 "title": title,
                 "description": description,
-                "tags": ["python", "programming", "tutorial", "coding"],
+                "tags": tags,
                 "categoryId": "22",
             },
-            "status": {"privacyStatus": "private"},
+            "status": {"privacyStatus": "unlisted"},
         }
         media = MediaFileUpload(video_file, chunksize=-1, resumable=True)
 

@@ -36,8 +36,10 @@ BG_GRADIENT_TOP = (24, 24, 36)  # slide gradient top
 BG_GRADIENT_BOT = (40, 40, 60)  # slide gradient bottom
 TEXT_DEFAULT = (212, 212, 212)   # default text
 TEXT_GUTTER = (100, 100, 100)   # line numbers
-ACCENT = (97, 218, 251)         # cyan accent
+ACCENT = (97, 218, 251)         # cyan accent (default)
 CURSOR_COLOR = (220, 220, 220)  # blinking cursor
+BG_LINE_HIGHLIGHT = (40, 44, 52)  # current line highlight in editor
+BG_OUTPUT_PANEL = (25, 25, 25)    # output/terminal panel background
 
 # Pygments token -> RGB
 TOKEN_COLORS = {
@@ -227,29 +229,37 @@ def _tokenize_code(code: str) -> list[list[tuple]]:
 def render_editor_frame(tokenized_lines: list[list[tuple]],
                         visible_chars: int,
                         title: str = "code.py",
-                        show_cursor: bool = True) -> Image.Image:
-    """Render a single frame of the code editor with `visible_chars` characters typed."""
+                        show_cursor: bool = True,
+                        output_text: str = "",
+                        show_output: bool = False) -> Image.Image:
+    """Render a single frame of the code editor with `visible_chars` characters typed.
+
+    When show_output is True, an output panel is drawn at the bottom.
+    """
+    editor_h = HEIGHT if not show_output else HEIGHT - 160
     img = Image.new("RGB", (WIDTH, HEIGHT), BG_DARK)
     draw = ImageDraw.Draw(img)
 
     # Title bar
     draw.rectangle([0, 0, WIDTH, TITLEBAR_H], fill=BG_TITLEBAR)
     tf = _font(UI_FONT, 14)
-    draw.ellipse([14, 12, 26, 24], fill=(255, 95, 87))   # close
-    draw.ellipse([34, 12, 46, 24], fill=(255, 189, 46))   # minimize
-    draw.ellipse([54, 12, 66, 24], fill=(39, 201, 63))    # maximize
+    draw.ellipse([14, 12, 26, 24], fill=(255, 95, 87))
+    draw.ellipse([34, 12, 46, 24], fill=(255, 189, 46))
+    draw.ellipse([54, 12, 66, 24], fill=(39, 201, 63))
     draw.text((90, 10), title, fill=TEXT_DEFAULT, font=tf)
 
     # Gutter background
-    draw.rectangle([0, TITLEBAR_H, GUTTER_W, HEIGHT], fill=BG_PANEL)
+    draw.rectangle([0, TITLEBAR_H, GUTTER_W, editor_h], fill=BG_PANEL)
 
     mono = _font(MONO_FONT, CODE_FONT_SIZE)
     mono_bold = _font(MONO_BOLD, CODE_FONT_SIZE)
     gutter_font = _font(MONO_FONT, CODE_FONT_SIZE - 4)
 
+    max_vis = (editor_h - TITLEBAR_H - CODE_PAD_TOP) // LINE_HEIGHT
     chars_left = visible_chars
     cursor_x, cursor_y = None, None
     first_visible = 0
+    current_typing_line = -1
 
     total_typed_lines = 0
     temp_chars = visible_chars
@@ -258,10 +268,11 @@ def render_editor_frame(tokenized_lines: list[list[tuple]],
         if temp_chars <= 0:
             break
         total_typed_lines += 1
-        temp_chars -= line_len + 1  # +1 for newline
+        temp_chars -= line_len + 1
+    current_typing_line = total_typed_lines - 1
 
-    if total_typed_lines > MAX_VISIBLE_LINES:
-        first_visible = total_typed_lines - MAX_VISIBLE_LINES
+    if total_typed_lines > max_vis:
+        first_visible = total_typed_lines - max_vis
 
     for line_idx, line_tokens in enumerate(tokenized_lines):
         line_len = sum(len(t[1]) for t in line_tokens)
@@ -272,11 +283,17 @@ def render_editor_frame(tokenized_lines: list[list[tuple]],
         display_idx = line_idx - first_visible
         y = TITLEBAR_H + CODE_PAD_TOP + display_idx * LINE_HEIGHT
 
+        # Current-line highlight
+        if display_idx >= 0 and line_idx == current_typing_line:
+            draw.rectangle([GUTTER_W, y, WIDTH, y + LINE_HEIGHT],
+                           fill=BG_LINE_HIGHLIGHT)
+
         if display_idx >= 0:
             ln_text = str(line_idx + 1)
             ln_w = gutter_font.getlength(ln_text)
+            ln_fill = TEXT_DEFAULT if line_idx == current_typing_line else TEXT_GUTTER
             draw.text((GUTTER_W - ln_w - 12, y + 2), ln_text,
-                      fill=TEXT_GUTTER, font=gutter_font)
+                      fill=ln_fill, font=gutter_font)
 
         x = GUTTER_W + CODE_PAD_LEFT
 
@@ -297,16 +314,29 @@ def render_editor_frame(tokenized_lines: list[list[tuple]],
                 break
 
         if chars_left > 0:
-            chars_left -= 1  # consume the newline
+            chars_left -= 1
             if chars_left == 0:
                 if display_idx >= 0:
                     cursor_x = GUTTER_W + CODE_PAD_LEFT
                     cursor_y = y + LINE_HEIGHT
 
     if show_cursor and cursor_x is not None and cursor_y is not None:
-        if 0 <= cursor_y < HEIGHT - 4:
+        if 0 <= cursor_y < editor_h - 4:
             draw.rectangle([cursor_x, cursor_y, cursor_x + 2, cursor_y + LINE_HEIGHT - 4],
                            fill=CURSOR_COLOR)
+
+    # Output panel at the bottom
+    if show_output and output_text:
+        panel_y = editor_h
+        draw.rectangle([0, panel_y, WIDTH, HEIGHT], fill=BG_OUTPUT_PANEL)
+        draw.rectangle([0, panel_y, WIDTH, panel_y + 1], fill=(60, 60, 60))
+        label_font = _font(UI_FONT, 13)
+        draw.text((12, panel_y + 6), "OUTPUT", fill=(100, 100, 100), font=label_font)
+        out_font = _font(MONO_FONT, 18)
+        out_y = panel_y + 28
+        for line in output_text.strip().splitlines()[:5]:
+            draw.text((16, out_y), line[:120], fill=(0, 200, 120), font=out_font)
+            out_y += 24
 
     return img
 
@@ -344,6 +374,8 @@ def _parse_slide_content(text: str) -> list[dict]:
             elements.append({"type": "h3", "text": stripped[4:]})
         elif stripped.startswith("```"):
             elements.append({"type": "code_fence", "text": stripped})
+        elif stripped.startswith("> "):
+            elements.append({"type": "blockquote", "text": stripped[2:]})
         elif _re.match(r"^\s{2,}[-*]\s", line):
             elements.append({"type": "sub_bullet", "text": stripped.lstrip("-* ")})
         elif stripped.startswith("- ") or stripped.startswith("* "):
@@ -436,17 +468,97 @@ def _draw_rich_text(draw: ImageDraw.Draw, text: str, x: int, y: int,
     return lines
 
 
-def render_slide(text: str, slide_num: int = 0,
-                 total_slides: int = 0) -> Image.Image:
-    """Render a presentation slide with modern dark theme.
+def _get_accent(slide_num: int = 0) -> tuple:
+    palette = getattr(cfg, "ACCENT_PALETTE", [ACCENT])
+    return palette[slide_num % len(palette)]
 
-    Supports sub-bullets, inline code (backticks), and bold (**) markers.
-    Auto-scales font sizes when content would overflow the slide.
+
+def _get_theme(video_idx: int = 0) -> dict:
+    themes = getattr(cfg, "SLIDE_THEMES", [{"top": BG_GRADIENT_TOP, "bot": BG_GRADIENT_BOT}])
+    return themes[video_idx % len(themes)]
+
+
+def _draw_decorations(draw: ImageDraw.Draw, accent: tuple, slide_num: int):
+    """Subtle geometric decorations to add visual interest."""
+    alpha_color = tuple(max(0, c - 140) for c in accent)
+    if slide_num % 3 == 0:
+        draw.ellipse([WIDTH - 180, HEIGHT - 180, WIDTH - 20, HEIGHT - 20],
+                     outline=alpha_color, width=2)
+    elif slide_num % 3 == 1:
+        draw.line([WIDTH - 160, 60, WIDTH - 60, 60], fill=alpha_color, width=2)
+        draw.line([WIDTH - 110, 40, WIDTH - 110, 80], fill=alpha_color, width=2)
+    else:
+        for i in range(3):
+            x = WIDTH - 140 + i * 30
+            draw.rectangle([x, HEIGHT - 80, x + 16, HEIGHT - 64],
+                           outline=alpha_color, width=1)
+
+
+def _draw_progress_bar(draw: ImageDraw.Draw, slide_num: int,
+                       total_slides: int, accent: tuple):
+    """Thin progress bar at the bottom of the slide."""
+    if total_slides <= 0:
+        return
+    bar_h = 4
+    bar_y = HEIGHT - bar_h
+    bg_color = tuple(c // 4 for c in accent)
+    draw.rectangle([0, bar_y, WIDTH, HEIGHT], fill=bg_color)
+    progress_w = int(WIDTH * slide_num / total_slides)
+    draw.rectangle([0, bar_y, progress_w, HEIGHT], fill=accent)
+
+
+def _dim_color(color: tuple, factor: float = 0.45) -> tuple:
+    """Dim a colour toward the background for not-yet-narrated elements."""
+    return tuple(int(c * factor) for c in color)
+
+
+HIGHLIGHT_BG = (50, 55, 70)  # subtle light panel behind the active element
+
+
+def _highlightable_weights(text: str) -> list[int]:
+    """Return word-count weights for each non-code element on a slide.
+
+    Headings get a minimum weight so the narrator's brief intro still
+    has visible highlight time.  Longer bullets get proportionally more
+    time because the narrator explains them at length.
     """
-    img = _gradient_bg_fast()
+    elements = _parse_slide_content(text)
+    weights: list[int] = []
+    in_code = False
+    for elem in elements:
+        if elem["type"] == "code_fence":
+            in_code = not in_code
+            continue
+        if in_code:
+            continue
+        wc = len(elem["text"].split())
+        if elem["type"] in ("h1", "h2", "h3"):
+            wc = max(wc, 6)
+        else:
+            wc = max(wc, 3)
+        weights.append(wc)
+    return weights
+
+
+def render_slide(text: str, slide_num: int = 0,
+                 total_slides: int = 0,
+                 video_idx: int = 0,
+                 highlight_index: int = -1) -> Image.Image:
+    """Render a presentation slide with progressive narration highlighting.
+
+    highlight_index controls which non-code element is currently being narrated:
+      -1  = no highlighting (all elements shown normally)
+      0+  = element at this index gets a light background highlight;
+             elements after it are dimmed; code blocks are never dimmed.
+    """
+    theme = _get_theme(video_idx)
+    accent = _get_accent(slide_num)
+    img = _gradient_bg_fast(top=theme["top"], bot=theme["bot"])
     draw = ImageDraw.Draw(img)
 
-    draw.rectangle([0, 0, WIDTH, 4], fill=ACCENT)
+    draw.rectangle([0, 0, WIDTH, 4], fill=accent)
+
+    _draw_decorations(draw, accent, slide_num)
 
     elements = _parse_slide_content(text)
 
@@ -474,6 +586,7 @@ def render_slide(text: str, slide_num: int = 0,
     y = SLIDE_MARGIN_TOP
     in_code_block = False
     avail_w = WIDTH - SLIDE_MARGIN_X * 2
+    hl_elem_idx = 0  # tracks index among highlightable (non-code) elements
 
     for elem in elements:
         if y > HEIGHT - 50:
@@ -483,6 +596,7 @@ def render_slide(text: str, slide_num: int = 0,
             in_code_block = not in_code_block
             continue
 
+        # Code blocks: always full brightness, never highlighted
         if in_code_block:
             code_h = int(30 * scale)
             draw.rounded_rectangle(
@@ -495,54 +609,111 @@ def render_slide(text: str, slide_num: int = 0,
             y += code_h + 6
             continue
 
+        # Determine highlight state for this non-code element
+        is_active = (highlight_index >= 0 and hl_elem_idx == highlight_index)
+        is_future = (highlight_index >= 0 and hl_elem_idx > highlight_index)
+
+        # Pre-compute how tall this element is (in pixels) so we can draw a
+        # properly-sized highlight bar *behind* it for multi-line bullets.
+        def _elem_height(e):
+            """Rough height of a non-code element in pixels."""
+            if e["type"] == "h1":
+                return h1_size + int(20 * scale) + 3 + int(30 * scale)
+            if e["type"] == "h2":
+                return h2_size + int(16 * scale)
+            if e["type"] == "h3":
+                return h3_size + int(14 * scale)
+            if e["type"] == "blockquote":
+                lc_est = _wrap_line_count(draw, e["text"], bold_font, avail_w - 28)
+                return line_height * max(lc_est, 1) + spacing + 12
+            if e["type"] == "sub_bullet":
+                lc_est = _wrap_line_count(draw, e["text"], body_font,
+                                          avail_w - SUB_INDENT - 18)
+                return line_height * max(lc_est, 1) + spacing
+            lc_est = _wrap_line_count(draw, e["text"], body_font, avail_w - 24)
+            return line_height * max(lc_est, 1) + spacing
+
+        if is_active:
+            eh = _elem_height(elem)
+            draw.rounded_rectangle(
+                [SLIDE_MARGIN_X - 20, y - 6,
+                 WIDTH - SLIDE_MARGIN_X + 20, y + eh],
+                radius=6, fill=HIGHLIGHT_BG)
+
         if elem["type"] == "h1":
-            draw.text((SLIDE_MARGIN_X, y), elem["text"],
-                      fill=(255, 255, 255), font=h1_font)
+            fill = (255, 255, 255) if not is_future else _dim_color((255, 255, 255))
+            draw.text((SLIDE_MARGIN_X, y), elem["text"], fill=fill, font=h1_font)
             y += h1_size + int(20 * scale)
+            bar_fill = accent if not is_future else _dim_color(accent)
             draw.rectangle([SLIDE_MARGIN_X, y, SLIDE_MARGIN_X + 120, y + 3],
-                           fill=ACCENT)
+                           fill=bar_fill)
             y += int(30 * scale)
 
         elif elem["type"] == "h2":
-            draw.text((SLIDE_MARGIN_X, y), elem["text"],
-                      fill=(220, 220, 240), font=h2_font)
+            fill = (220, 220, 240) if not is_future else _dim_color((220, 220, 240))
+            draw.text((SLIDE_MARGIN_X, y), elem["text"], fill=fill, font=h2_font)
             y += h2_size + int(16 * scale)
 
         elif elem["type"] == "h3":
-            draw.text((SLIDE_MARGIN_X, y), elem["text"],
-                      fill=(200, 200, 220), font=h3_font)
+            fill = (200, 200, 220) if not is_future else _dim_color((200, 200, 220))
+            draw.text((SLIDE_MARGIN_X, y), elem["text"], fill=fill, font=h3_font)
             y += h3_size + int(14 * scale)
+
+        elif elem["type"] == "blockquote":
+            bq_x = SLIDE_MARGIN_X + 20
+            bq_accent = accent if not is_future else _dim_color(accent)
+            if not is_active:
+                draw.rounded_rectangle(
+                    [SLIDE_MARGIN_X - 8, y - 6,
+                     WIDTH - SLIDE_MARGIN_X + 8, y + line_height + 8],
+                    radius=8, fill=(bq_accent[0] // 6, bq_accent[1] // 6, bq_accent[2] // 6)
+                )
+            draw.rectangle([SLIDE_MARGIN_X - 8, y - 6, SLIDE_MARGIN_X - 3, y + line_height + 8],
+                           fill=bq_accent)
+            lc = _draw_rich_text(draw, elem["text"], bq_x, y,
+                                 bold_font, bold_font, code_font,
+                                 bq_accent, avail_w - 28)
+            y += line_height * max(lc, 1) + spacing + 12
 
         elif elem["type"] == "sub_bullet":
             sx = SLIDE_MARGIN_X + SUB_INDENT
             dot_y = y + int(body_size * 0.35)
-            draw.rectangle([sx, dot_y, sx + 6, dot_y + 6], fill=(120, 160, 200))
+            dot_fill = (120, 160, 200) if not is_future else _dim_color((120, 160, 200))
+            draw.rectangle([sx, dot_y, sx + 6, dot_y + 6], fill=dot_fill)
+            text_fill = (180, 180, 200) if not is_future else _dim_color((180, 180, 200))
             lc = _draw_rich_text(draw, elem["text"], sx + 18, y,
                                  body_font, bold_font, code_font,
-                                 (180, 180, 200), avail_w - SUB_INDENT - 18)
+                                 text_fill, avail_w - SUB_INDENT - 18)
             y += line_height * max(lc, 1) + spacing
 
         elif elem["type"] == "bullet":
             dot_y = y + int(body_size * 0.35)
+            dot_fill = accent if not is_future else _dim_color(accent)
             draw.ellipse([SLIDE_MARGIN_X, dot_y,
                           SLIDE_MARGIN_X + 10, dot_y + 10],
-                         fill=ACCENT)
+                         fill=dot_fill)
+            text_fill = TEXT_DEFAULT if not is_future else _dim_color(TEXT_DEFAULT)
             lc = _draw_rich_text(draw, elem["text"], SLIDE_MARGIN_X + 24, y,
                                  body_font, bold_font, code_font,
-                                 TEXT_DEFAULT, avail_w - 24)
+                                 text_fill, avail_w - 24)
             y += line_height * max(lc, 1) + spacing
 
         else:
+            text_fill = TEXT_DEFAULT if not is_future else _dim_color(TEXT_DEFAULT)
             lc = _draw_rich_text(draw, elem["text"], SLIDE_MARGIN_X, y,
                                  body_font, bold_font, code_font,
-                                 TEXT_DEFAULT, avail_w)
+                                 text_fill, avail_w)
             y += line_height * max(lc, 1) + spacing
+
+        hl_elem_idx += 1
+
+    _draw_progress_bar(draw, slide_num, total_slides, accent)
 
     if total_slides > 0:
         counter = f"{slide_num}/{total_slides}"
         cf = _font(UI_LIGHT, 18)
         cw = cf.getlength(counter)
-        draw.text((WIDTH - cw - 40, HEIGHT - 40), counter,
+        draw.text((WIDTH - cw - 40, HEIGHT - 24), counter,
                   fill=(120, 120, 140), font=cf)
 
     return img
@@ -583,23 +754,28 @@ def _wrap_line_count(draw: ImageDraw.Draw, text: str,
 
 # ── Title card renderer ──────────────────────────────────────────────────────
 
-def render_title_card(title: str, subtitle: str = "") -> Image.Image:
-    """Render a title card with gradient background."""
-    img = _gradient_bg_fast(top=(20, 20, 40), bot=(40, 30, 60))
+def render_title_card(title: str, subtitle: str = "",
+                      video_idx: int = 0) -> Image.Image:
+    """Render a title card with themed gradient background."""
+    theme = _get_theme(video_idx)
+    accent = _get_accent(video_idx)
+    top = tuple(max(0, c - 4) for c in theme["top"])
+    bot = tuple(min(255, c + 10) for c in theme["bot"])
+    img = _gradient_bg_fast(top=top, bot=bot)
     draw = ImageDraw.Draw(img)
 
-    draw.rectangle([0, 0, WIDTH, 4], fill=ACCENT)
+    draw.rectangle([0, 0, WIDTH, 5], fill=accent)
 
     tf = _font(UI_BOLD, 56)
     tw = tf.getlength(title)
     tx = (WIDTH - tw) / 2
     ty = HEIGHT / 2 - 60
+    draw.text((tx + 2, ty + 2), title, fill=(0, 0, 0), font=tf)
     draw.text((tx, ty), title, fill=(255, 255, 255), font=tf)
 
-    # Accent underline
     uw = min(tw + 40, WIDTH - 200)
     ux = (WIDTH - uw) / 2
-    draw.rectangle([ux, ty + 72, ux + uw, ty + 75], fill=ACCENT)
+    draw.rectangle([ux, ty + 72, ux + uw, ty + 75], fill=accent)
 
     if subtitle:
         sf = _font(UI_FONT, 32)
@@ -610,15 +786,16 @@ def render_title_card(title: str, subtitle: str = "") -> Image.Image:
     return img
 
 
-def render_transition_card(text: str) -> Image.Image:
-    """Render a transition card (e.g. 'Now let's look at the code...')."""
+def render_transition_card(text: str, video_idx: int = 0) -> Image.Image:
+    """Render a transition card with themed accent."""
+    accent = _get_accent(video_idx)
     img = Image.new("RGB", (WIDTH, HEIGHT), BG_DARK)
     draw = ImageDraw.Draw(img)
 
     tf = _font(UI_FONT, 36)
     tw = tf.getlength(text)
     draw.text(((WIDTH - tw) / 2, HEIGHT / 2 - 20), text,
-              fill=ACCENT, font=tf)
+              fill=accent, font=tf)
 
     return img
 
@@ -627,9 +804,11 @@ def render_transition_card(text: str) -> Image.Image:
 
 def generate_code_video(code: str, output_path: str, title: str = "code.py",
                         chars_per_sec: float = None,
-                        audio_path: Optional[str] = None):
+                        audio_path: Optional[str] = None,
+                        expected_output: str = ""):
     """Generate a complete code typing animation video.
 
+    If expected_output is provided, an output panel appears after typing completes.
     Returns the duration in seconds.
     """
     if chars_per_sec is None:
@@ -637,61 +816,136 @@ def generate_code_video(code: str, output_path: str, title: str = "code.py",
 
     tokenized = _tokenize_code(code)
     tc = total_chars(code)
-    duration = tc / chars_per_sec + 2  # 2s buffer at end
+    output_hold = 3 if expected_output else 0
+    duration = tc / chars_per_sec + 2 + output_hold
 
     writer = VideoWriter(output_path, audio_path=audio_path)
 
-    # 1s of blank editor at start
     blank = render_editor_frame(tokenized, 0, title=title, show_cursor=True)
     writer.write_frames(blank, FPS)
 
-    # Typing animation
     frames_per_char = max(1, int(FPS / chars_per_sec))
-    cursor_blink_period = FPS // 2
 
     for char_idx in range(1, tc + 1):
-        frame_in_char = 0
-        show_cursor = True
         frame = render_editor_frame(tokenized, char_idx, title=title,
-                                    show_cursor=show_cursor)
+                                    show_cursor=True)
         writer.write_frames(frame, frames_per_char)
 
-    # Hold final frame for 1s
-    final = render_editor_frame(tokenized, tc, title=title, show_cursor=False)
-    writer.write_frames(final, FPS)
+    # Hold final frame for 1s (no output yet)
+    final_no_out = render_editor_frame(tokenized, tc, title=title, show_cursor=False)
+    writer.write_frames(final_no_out, FPS)
+
+    # Show output panel if available (hold for 3s)
+    if expected_output:
+        final_with_out = render_editor_frame(
+            tokenized, tc, title=title, show_cursor=False,
+            output_text=expected_output, show_output=True)
+        writer.write_frames(final_with_out, FPS * output_hold)
 
     writer.close()
     return duration
 
 
+def _compute_heuristic_frames(weights: list[int], hold_frames: int,
+                              lead_in: int) -> tuple[int, list[int]]:
+    """Fallback: distribute frames proportional to slide-element word counts."""
+    usable = hold_frames - lead_in
+    if usable < len(weights):
+        usable = hold_frames
+        lead_in = 0
+
+    per_elem: list[int] = []
+    assigned = 0
+    tw = sum(weights)
+    for i, w in enumerate(weights):
+        if i < len(weights) - 1:
+            fc = int(usable * w / tw)
+        else:
+            fc = usable - assigned
+        per_elem.append(max(fc, 1))
+        assigned += per_elem[-1]
+    return lead_in, per_elem
+
+
 def generate_slide_video(slides_text: list[str], output_path: str,
                          durations: list[int] = None,
                          fade_frames: int = 10,
-                         audio_path: Optional[str] = None):
-    """Generate a presentation video from slide texts.
+                         audio_path: Optional[str] = None,
+                         video_idx: int = 0,
+                         highlight_timings: list = None):
+    """Generate a presentation video with narration-synced highlighting.
 
-    Returns the total duration in seconds.
+    highlight_timings (optional): one entry per slide.  Each entry is either
+        None  (use heuristic) or a list[int] of per-element frame counts
+        computed from [ELEM:N] markers placed in the narration by GPT.
+
+    When precise timing is available the highlight follows the narrator's
+    actual speech; otherwise it falls back to word-proportional estimation.
+    Code blocks are never highlighted or dimmed.
     """
     n = len(slides_text)
     if durations is None:
         durations = [8] * n
+    if highlight_timings is None:
+        highlight_timings = [None] * n
 
     writer = VideoWriter(output_path, audio_path=audio_path)
     total_duration = sum(durations)
 
+    LEAD_IN_FRAMES = FPS  # ~1s lead-in for heuristic mode
+
     prev_img = None
     for i, (text, dur) in enumerate(zip(slides_text, durations)):
-        slide_img = render_slide(text, slide_num=i + 1, total_slides=n)
+        weights = _highlightable_weights(text)
         hold_frames = dur * FPS
 
-        if prev_img is not None and fade_frames > 0:
-            for f in range(fade_frames):
-                alpha = (f + 1) / fade_frames
-                blended = _fade(prev_img, slide_img, alpha)
-                writer.write_frame(blended)
-            hold_frames -= fade_frames
+        # ── Single-element slides: no progressive highlight ──────────
+        if len(weights) <= 1:
+            slide_img = render_slide(text, slide_num=i + 1, total_slides=n,
+                                     video_idx=video_idx, highlight_index=-1)
+            if prev_img is not None and fade_frames > 0:
+                for ff in range(fade_frames):
+                    alpha = (ff + 1) / fade_frames
+                    writer.write_frame(_fade(prev_img, slide_img, alpha))
+                hold_frames -= fade_frames
+            writer.write_frames(slide_img, max(hold_frames, 1))
+            prev_img = slide_img
+            continue
 
-        writer.write_frames(slide_img, max(hold_frames, 1))
+        # ── Determine per-element frame counts ───────────────────────
+        slide_ht = highlight_timings[i] if i < len(highlight_timings) else None
+
+        if slide_ht is not None and len(slide_ht) == len(weights):
+            # Precise timing from [ELEM:N] markers
+            per_elem_frames = slide_ht
+            lead_frames = 0  # timing already includes narrator intro
+        elif slide_ht is not None and len(slide_ht) != len(weights):
+            # Mismatch between marker count and rendered elements — fallback
+            lead_frames, per_elem_frames = _compute_heuristic_frames(
+                weights, hold_frames, LEAD_IN_FRAMES)
+        else:
+            # No timing data — heuristic fallback
+            lead_frames, per_elem_frames = _compute_heuristic_frames(
+                weights, hold_frames, LEAD_IN_FRAMES)
+
+        # ── Write frames ─────────────────────────────────────────────
+        first_img = render_slide(text, slide_num=i + 1, total_slides=n,
+                                 video_idx=video_idx, highlight_index=0)
+        if prev_img is not None and fade_frames > 0:
+            for ff in range(fade_frames):
+                alpha = (ff + 1) / fade_frames
+                writer.write_frame(_fade(prev_img, first_img, alpha))
+            lead_frames = max(lead_frames - fade_frames, 0)
+
+        if lead_frames > 0:
+            writer.write_frames(first_img, lead_frames)
+
+        for hl_idx in range(len(per_elem_frames)):
+            slide_img = render_slide(text, slide_num=i + 1, total_slides=n,
+                                     video_idx=video_idx,
+                                     highlight_index=hl_idx)
+            writer.write_frames(slide_img, per_elem_frames[hl_idx])
+
         prev_img = slide_img
 
     writer.close()
@@ -700,21 +954,19 @@ def generate_slide_video(slides_text: list[str], output_path: str,
 
 def generate_title_video(title: str, subtitle: str, output_path: str,
                          duration: int = 4,
-                         audio_path: Optional[str] = None):
+                         audio_path: Optional[str] = None,
+                         video_idx: int = 0):
     """Generate a title card video with fade-in from black."""
     writer = VideoWriter(output_path, audio_path=audio_path)
-    card = render_title_card(title, subtitle)
+    card = render_title_card(title, subtitle, video_idx=video_idx)
     black = Image.new("RGB", (WIDTH, HEIGHT), (0, 0, 0))
 
-    # Fade in from black (0.5s)
     fade_in = FPS // 2
     for f in range(fade_in):
         writer.write_frame(_fade(black, card, (f + 1) / fade_in))
 
-    # Hold
     writer.write_frames(card, duration * FPS - fade_in * 2)
 
-    # Fade out to black (0.5s)
     for f in range(fade_in):
         writer.write_frame(_fade(card, black, (f + 1) / fade_in))
 
@@ -723,13 +975,14 @@ def generate_title_video(title: str, subtitle: str, output_path: str,
 
 
 def generate_transition_video(text: str, output_path: str,
-                              duration: int = 3) -> int:
+                              duration: int = 3,
+                              video_idx: int = 0) -> int:
     """Generate a transition card video."""
     writer = VideoWriter(output_path)
-    card = render_transition_card(text)
+    card = render_transition_card(text, video_idx=video_idx)
     black = Image.new("RGB", (WIDTH, HEIGHT), (0, 0, 0))
 
-    fade = FPS // 3  # ~0.33s fade
+    fade = FPS // 3
     for f in range(fade):
         writer.write_frame(_fade(black, card, (f + 1) / fade))
     writer.write_frames(card, duration * FPS - fade * 2)
