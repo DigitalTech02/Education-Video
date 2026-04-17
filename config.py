@@ -44,8 +44,8 @@ LANGUAGE = "Python"
 SERIES_TITLE = "Python Concepts"
 
 # ── Item range to process (change per batch) ────────────────────────────────
-START_INDEX = 12
-END_INDEX = 12
+START_INDEX = 13
+END_INDEX = 13
 
 # ── Typing animation settings ──────────────────────────────────────────────
 TYPING_SPEED_MS = 200          # milliseconds per character
@@ -117,6 +117,9 @@ SLIDE_THEMES = [
     {"top": (20, 30, 25),  "bot": (35, 55, 45),  "name": "forest"},
     {"top": (35, 20, 20),  "bot": (55, 35, 40),  "name": "ember"},
 ]
+
+# ── Slide infographics (contextual right-side panel on presentation slides) ─
+SHOW_SLIDE_INFOGRAPHIC = True
 
 # ── Background music tracks (rotated per video) ────────────────────────────
 MUSIC_TRACKS = [
