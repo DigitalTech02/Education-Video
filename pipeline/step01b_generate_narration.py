@@ -8,10 +8,15 @@ the voiceover maps 1-to-1 with what is displayed on screen.
 The narration includes [ELEM:N] markers that indicate when the narrator
 transitions between on-screen elements, enabling precise highlight sync.
 
+After narration, a GPT call generates an SVG infographic for each slide.
+The SVG is converted to PNG via svglib+reportlab and saved alongside the content.
+
 Output:
   - enriched_slide_{idx}_page{N}.txt   (richer on-screen visuals)
   - slide_narration_{idx}_page{N}.txt  (one per slide, with [ELEM:N] markers)
   - code_narration_{idx}.txt           (single script for code animation)
+  - infographic_{idx}_page{N}.svg      (GPT-designed diagram)
+  - infographic_{idx}_page{N}.png      (rasterised at 462x860 for compositing)
 """
 
 import os
@@ -73,6 +78,103 @@ def _ask_gpt(client: OpenAI, prompt: str, model: Optional[str] = None) -> str:
         messages=[{"role": "user", "content": prompt}],
     )
     return resp.choices[0].message.content.strip()
+
+
+def _generate_infographic(client: OpenAI, enriched_text: str,
+                          accent_hex: str, theme_bg_hex: str,
+                          svg_path: str, png_path: str) -> bool:
+    """Ask GPT to design an SVG infographic and convert it to PNG.
+
+    Returns True on success, False on failure (slide renders full-width).
+    """
+    if not getattr(cfg, "SHOW_SLIDE_INFOGRAPHIC", True):
+        return False
+
+    model = getattr(cfg, "INFOGRAPHIC_MODEL", cfg.OPENAI_MODEL)
+
+    prompt = (
+        "You are an infographic designer for a programming tutorial video. "
+        "Your job is to create a CONCEPTUAL VISUAL DIAGRAM that captures "
+        "the essence of what this slide teaches — like an illustration in "
+        "a textbook, NOT a copy of the slide text.\n\n"
+        "The slide teaches:\n"
+        "---\n"
+        f"{enriched_text}\n"
+        "---\n\n"
+        "WHAT TO DRAW — think like a visual educator:\n"
+        "- Show the MENTAL MODEL a learner should have after reading this slide\n"
+        "- If the concept involves data structures: draw colorful boxes, "
+        "arrows showing how data moves, before/after states\n"
+        "- If the concept involves a process: draw a flowchart with numbered "
+        "steps, decision diamonds, colored arrows\n"
+        "- If the concept involves comparison: draw side-by-side panels with "
+        "contrasting colors (green for good, red for bad) and icons\n"
+        "- If the concept involves performance: draw bar charts, size "
+        "comparisons, speedometer-like gauges\n"
+        "- If the concept involves memory/variables: draw memory cells, "
+        "pointers, stack frames as colorful labeled boxes\n"
+        "- Use ICONS and SYMBOLS (checkmarks, X marks, arrows, lightning "
+        "bolts, gears, locks) drawn with simple SVG shapes\n"
+        "- Add short LABELS (2-4 words max) — not paragraphs\n\n"
+        "CRITICAL — DO NOT:\n"
+        "- Do NOT repeat code from the slide — no code snippets at all\n"
+        "- Do NOT copy bullet points or headings from the slide\n"
+        "- Do NOT write long text — this is a VISUAL diagram, not a text panel\n"
+        "- Do NOT just put a title and a single shape — make it rich and "
+        "informative\n\n"
+        "STYLE:\n"
+        f"- SVG viewBox=\"0 0 462 860\", width=\"462\" height=\"860\"\n"
+        f"- Background: {theme_bg_hex}\n"
+        f"- Primary accent: {accent_hex}\n"
+        "- Use a COLORFUL palette: the accent color plus 2-3 complementary "
+        "colors (e.g. warm orange #FF8C42, soft green #6BCB77, light purple "
+        "#A29BFE, coral #FF6B6B, gold #FFD93D) for different elements — "
+        "make it visually appealing, not monochrome\n"
+        "- To create depth, use different SHADES of each color (e.g. "
+        "fill=\"#1a3a5c\" for dark, fill=\"#3a7cbd\" for medium, "
+        "fill=\"#61dafb\" for bright) and opacity attributes\n"
+        "- Text: white or #CCCCCC, font-family=\"sans-serif\", keep labels short\n"
+        "- Use rounded rectangles (rx=\"8\") and subtle opacity for a modern look\n"
+        "- Fill the 462x860 space well — spread elements vertically, use "
+        "generous spacing\n"
+        "- FORBIDDEN: Do NOT use <linearGradient>, <radialGradient>, <defs>, "
+        "or fill=\"url(#...)\" — the renderer cannot handle gradient "
+        "references. Use SOLID hex colors only (e.g. fill=\"#3a7cbd\")\n"
+        "- Use only basic SVG: rect, circle, ellipse, line, text, path, "
+        "polygon, polyline, g\n"
+        "- No external fonts, images, links, or <use> with external refs\n"
+        "- font-family=\"monospace\" ONLY for short values/numbers inside "
+        "diagram boxes, font-family=\"sans-serif\" for all labels\n"
+        "- Output ONLY valid SVG code starting with <svg and ending with "
+        "</svg> — no markdown fences, no explanation"
+    )
+
+    try:
+        svg_raw = _ask_gpt(client, prompt, model=model)
+
+        svg_start = svg_raw.find("<svg")
+        svg_end = svg_raw.rfind("</svg>")
+        if svg_start == -1 or svg_end == -1:
+            print("    [infographic] GPT did not return valid SVG, skipping")
+            return False
+        svg_code = svg_raw[svg_start:svg_end + len("</svg>")]
+
+        with open(svg_path, "w", encoding="utf-8") as f:
+            f.write(svg_code)
+
+        from svglib.svglib import svg2rlg
+        from reportlab.graphics import renderPM
+
+        drawing = svg2rlg(svg_path)
+        if drawing is None:
+            print("    [infographic] svglib could not parse SVG, skipping")
+            return False
+        renderPM.drawToFile(drawing, png_path, fmt="PNG")
+        return True
+
+    except Exception as exc:
+        print(f"    [infographic] Failed: {exc}")
+        return False
 
 
 def _target_word_range(enriched_text: str) -> tuple[int, int]:
@@ -251,6 +353,32 @@ def run(start: int = None, end: int = None, ideas: list[str] = None):
                     f"  Page {page_num} narration: {len(narration.split())} words "
                     f"(model {narr_model})"
                 )
+
+                # ── GPT-designed SVG infographic ──────────────────────
+                palette = getattr(cfg, "ACCENT_PALETTE", [(97, 218, 251)])
+                accent_rgb = palette[page_num % len(palette)]
+                accent_hex = "#{:02x}{:02x}{:02x}".format(*accent_rgb)
+
+                themes = getattr(cfg, "SLIDE_THEMES",
+                                 [{"top": (24, 24, 36), "bot": (40, 40, 60)}])
+                theme = themes[idx % len(themes)]
+                bg_rgb = theme["bot"]
+                theme_bg_hex = "#{:02x}{:02x}{:02x}".format(*bg_rgb)
+
+                svg_path = os.path.join(
+                    content_dir, f"infographic_{idx}_page{page_num}.svg"
+                )
+                png_path = os.path.join(
+                    content_dir, f"infographic_{idx}_page{page_num}.png"
+                )
+                ok = _generate_infographic(
+                    client, enriched, accent_hex, theme_bg_hex,
+                    svg_path, png_path,
+                )
+                if ok:
+                    print(f"  Page {page_num} infographic: saved PNG")
+                else:
+                    print(f"  Page {page_num} infographic: skipped")
         else:
             print(f"  Skipping slide narration: explanation file not found")
 

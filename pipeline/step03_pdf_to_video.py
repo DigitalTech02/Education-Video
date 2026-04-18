@@ -26,7 +26,7 @@ import glob
 
 import config as cfg
 from pipeline.utils import reading_time_seconds, get_audio_duration
-from pipeline.renderer import generate_slide_video, FPS
+from pipeline.renderer import generate_slide_video, render_title_card, FPS
 
 # Lines to strip from Marp-generated explanation text
 _MARP_META = re.compile(
@@ -271,9 +271,25 @@ def run(start: int = None, end: int = None):
         if timing_count:
             print(f"  Element timing data for {timing_count}/{len(slides)} slides")
 
+        # Build an intro title card from the first slide heading
+        first_heading = ""
+        for line in render_slides[0].split("\n"):
+            stripped = line.strip()
+            if stripped.startswith("# "):
+                first_heading = stripped[2:].strip()
+                break
+            elif stripped.startswith("## "):
+                first_heading = stripped[3:].strip()
+                break
+        if not first_heading:
+            first_heading = render_slides[0].split("\n")[0].strip()[:60]
+
+        intro_frame = render_title_card(first_heading, video_idx=idx)
+
         generate_slide_video(render_slides, video_file, durations=durations,
                              video_idx=idx,
-                             highlight_timings=highlight_timings)
+                             highlight_timings=highlight_timings,
+                             intro_frame=intro_frame, intro_seconds=3)
         print(f"  Saved: {video_file}")
 
         # Concatenate per-slide audio into one combined file for step 3b

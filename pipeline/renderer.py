@@ -6,7 +6,7 @@ Renders pixel-perfect 1920x1080 frames for:
   - Presentation slides (dark gradient with modern typography)
   - Title cards and transition cards
   - Fade transitions between frames/sections
-  - Contextual infographics (right-side panel on presentation slides)
+  - GPT-designed infographics (pre-generated PNGs composited onto slides)
 
 No Chrome, Selenium, or screen recording needed.
 """
@@ -543,7 +543,7 @@ def _highlightable_weights(text: str) -> list[int]:
     return weights
 
 
-# ── Infographic system ────────────────────────────────────────────────────────
+# ── Infographic system (PNG composite from GPT-generated SVGs) ────────────────
 
 INFOGRAPHIC_X = 1250
 INFOGRAPHIC_W = 510
@@ -551,433 +551,24 @@ INFOGRAPHIC_PAD = 24
 TEXT_X_WITH_INFO = 120
 TEXT_W_WITH_INFO = 1080
 
-_COMPLEXITY_PATTERNS = [
-    _re_module.compile(r"O\(\s*1\s*\)", _re_module.I),
-    _re_module.compile(r"O\(\s*log\s*n\s*\)", _re_module.I),
-    _re_module.compile(r"O\(\s*n\s*\)", _re_module.I),
-    _re_module.compile(r"O\(\s*n\s*log\s*n\s*\)", _re_module.I),
-    _re_module.compile(r"O\(\s*n\s*[\^*]\s*2\s*\)|O\(\s*n²\s*\)", _re_module.I),
-]
-_COMPLEXITY_LABELS = ["O(1)", "O(log n)", "O(n)", "O(n log n)", "O(n²)"]
-_COMPLEXITY_WIDTHS = [0.10, 0.25, 0.45, 0.65, 0.90]
 
-_INFO_KEYWORDS = {
-    "COMPLEXITY": [r"O\(n", r"O\(1\)", r"complexity", r"big\s*o",
-                   r"time\s*complexity"],
-    "STACK": [r"\bstack\b", r"\bpush\b", r"\bpop\b", r"\bLIFO\b"],
-    "QUEUE": [r"\bqueue\b", r"\benqueue\b", r"\bdequeue\b", r"\bFIFO\b"],
-    "LIST_INDEX": [r"\bindex\b", r"list\[", r"\bslic(?:e|ing)\b",
-                   r"my_list\["],
-    "FLOW": [r"\bsteps?\b", r"how\s.*work", r"\bprocess\b",
-             r"basic\s*steps", r"\boperation\b"],
-    "COMPARE": [r"\bvs\.?\b", r"\bcompar", r"\bdifference\b",
-                r"better\s*way", r"inefficien"],
-    "API_NET": [r"\bAPI\b", r"\bHTTP\b", r"\brequest\b",
-                r"\bresponse\b", r"\bendpoint\b", r"\bfetch\b"],
-    "KEY_METRIC": [r"key\s*term", r"key\s*takeaway", r"\bremember\b",
-                   r"\bsummary\b", r"\brecap\b"],
-}
+def _load_infographic_png(video_idx: int, slide_num: int) -> Optional[Image.Image]:
+    """Load pre-generated infographic PNG if it exists.
 
-_INFO_PRIORITY = ["COMPLEXITY", "STACK", "QUEUE", "LIST_INDEX",
-                   "FLOW", "COMPARE", "API_NET", "KEY_METRIC"]
-
-_INFO_LABELS = {
-    "COMPLEXITY": "COMPLEXITY",
-    "STACK": "DATA STRUCTURE",
-    "QUEUE": "DATA STRUCTURE",
-    "LIST_INDEX": "DATA STRUCTURE",
-    "FLOW": "PROCESS FLOW",
-    "COMPARE": "COMPARISON",
-    "API_NET": "ARCHITECTURE",
-    "KEY_METRIC": "KEY INSIGHT",
-}
-
-
-def _detect_infographic_type(slide_text: str) -> str | None:
-    """Detect which infographic type fits this slide, or None."""
+    Returns a Pillow Image or None if the file is missing or invalid.
+    """
     if not getattr(cfg, "SHOW_SLIDE_INFOGRAPHIC", True):
         return None
-    low = slide_text.lower()
-    for info_type in _INFO_PRIORITY:
-        for pattern in _INFO_KEYWORDS[info_type]:
-            if _re_module.search(pattern, low):
-                return info_type
-    return None
-
-
-def _extract_big_o(text: str) -> list[tuple[str, float]]:
-    """Extract O() notations found in text and return (label, bar_frac) pairs."""
-    found = []
-    for pat, label, w in zip(_COMPLEXITY_PATTERNS, _COMPLEXITY_LABELS,
-                             _COMPLEXITY_WIDTHS):
-        if pat.search(text):
-            found.append((label, w))
-    if not found:
-        found = [("O(1)", 0.10), ("O(n)", 0.45), ("O(n²)", 0.90)]
-    return found
-
-
-def _extract_stack_values(text: str) -> list[str]:
-    """Extract values pushed onto a stack from code examples."""
-    vals = _re_module.findall(r"append\((\w+)\)", text)
-    if not vals:
-        vals = _re_module.findall(r"push\((\w+)\)", text)
-    return vals[:5] if vals else ["1", "2", "3"]
-
-
-def _extract_list_values(text: str) -> list[str]:
-    """Extract list literal values for index diagrams."""
-    m = _re_module.search(r"\[([0-9,\s]+)\]", text)
-    if m:
-        items = [v.strip() for v in m.group(1).split(",") if v.strip()]
-        return items[:7]
-    return ["10", "20", "30", "40", "50"]
-
-
-def _extract_flow_steps(text: str) -> list[str]:
-    """Extract 3-4 step labels from bold text or numbered items."""
-    bold = _re_module.findall(r"\*\*([^*]{3,30})\*\*", text)
-    if len(bold) >= 3:
-        return bold[:4]
-    numbered = _re_module.findall(r"(?:^|\n)\s*\d+\.\s*(.{3,40})", text)
-    if len(numbered) >= 3:
-        return numbered[:4]
-    bullets = _re_module.findall(r"(?:^|\n)\s*[-*]\s+\*?\*?([^*\n]{3,35})", text)
-    return bullets[:4] if len(bullets) >= 3 else ["Step 1", "Step 2", "Step 3"]
-
-
-def _extract_heading(text: str) -> str:
-    """Extract the first heading text from a slide."""
-    m = _re_module.search(r"^#+\s+(.+)", text, _re_module.M)
-    return m.group(1).strip()[:50] if m else "Key Concept"
-
-
-# ── Individual infographic drawing functions ──────────────────────────────────
-
-def _info_font(size: int, bold: bool = False):
-    return _font(UI_BOLD if bold else UI_FONT, size)
-
-
-def _info_mono(size: int):
-    return _font(MONO_FONT, size)
-
-
-def _draw_complexity_chart(draw: ImageDraw.Draw, text: str,
-                           accent: tuple, theme: dict,
-                           x: int, y: int, w: int, h: int):
-    """Horizontal bar chart comparing Big-O complexities."""
-    bars = _extract_big_o(text)
-    bar_area_w = w - INFOGRAPHIC_PAD * 2
-    bar_h = min(32, (h - 40) // max(len(bars), 1) - 12)
-    label_font = _info_font(18, bold=True)
-    val_font = _info_mono(16)
-
-    cy = y + 10
-    for label, frac in bars:
-        bar_w = max(int(bar_area_w * frac), 20)
-        r, g, b = accent
-        intensity = 0.3 + 0.7 * frac
-        bar_color = (int(r * intensity), int(g * intensity), int(b * intensity))
-
-        draw.text((x, cy + 2), label, fill=(180, 180, 200), font=label_font)
-        bx = x + 90
-        draw.rounded_rectangle([bx, cy, bx + bar_w, cy + bar_h],
-                               radius=4, fill=bar_color)
-
-        speed = "Fast" if frac <= 0.15 else "Slow" if frac >= 0.8 else ""
-        if speed:
-            draw.text((bx + bar_w + 8, cy + 2), speed,
-                      fill=(140, 140, 160), font=val_font)
-        cy += bar_h + 14
-
-
-def _draw_stack_diagram(draw: ImageDraw.Draw, text: str,
-                        accent: tuple, theme: dict,
-                        x: int, y: int, w: int, h: int):
-    """Vertical stack of colored blocks with push/pop arrows."""
-    vals = _extract_stack_values(text)
-    block_w = min(160, w - 100)
-    block_h = min(36, (h - 80) // max(len(vals), 1) - 6)
-    bx = x + (w - block_w) // 2
-    val_font = _info_mono(20)
-    label_font = _info_font(15)
-    arrow_font = _info_font(20, bold=True)
-
-    draw.text((bx + block_w + 14, y), "push", fill=accent, font=label_font)
-    draw.text((bx - 8, y), "v", fill=accent, font=arrow_font)
-
-    cy = y + 28
-    for i, val in enumerate(reversed(vals)):
-        r, g, b = accent
-        dim = 0.5 + 0.5 * (i / max(len(vals) - 1, 1))
-        fill = (int(r * dim * 0.4), int(g * dim * 0.4), int(b * dim * 0.4))
-        border = (int(r * dim), int(g * dim), int(b * dim))
-
-        draw.rounded_rectangle([bx, cy, bx + block_w, cy + block_h],
-                               radius=6, fill=fill, outline=border, width=2)
-        tw = val_font.getlength(str(val))
-        draw.text((bx + (block_w - tw) / 2, cy + (block_h - 20) / 2),
-                  str(val), fill=(220, 220, 240), font=val_font)
-
-        if i == 0:
-            draw.text((bx + block_w + 14, cy + 4), "top",
-                      fill=(140, 140, 160), font=label_font)
-        cy += block_h + 6
-
-    draw.text((bx - 8, cy + 4), "^", fill=(200, 120, 120), font=arrow_font)
-    draw.text((bx + 18, cy + 4), "pop", fill=(200, 120, 120), font=label_font)
-
-
-def _draw_queue_diagram(draw: ImageDraw.Draw, text: str,
-                        accent: tuple, theme: dict,
-                        x: int, y: int, w: int, h: int):
-    """Horizontal queue of blocks with enqueue/dequeue arrows."""
-    vals = _extract_stack_values(text)
-    n = len(vals)
-    block_size = min(55, (w - 100) // max(n, 1))
-    total_w = block_size * n + (n - 1) * 4
-    bx = x + (w - total_w) // 2
-    cy = y + h // 3
-    val_font = _info_mono(18)
-    label_font = _info_font(14)
-
-    draw.text((bx - 50, cy + block_size // 2 - 8), "<<",
-              fill=(200, 120, 120), font=_info_font(20, bold=True))
-    draw.text((bx - 50, cy + block_size + 6), "dequeue",
-              fill=(200, 120, 120), font=label_font)
-
-    for i, val in enumerate(vals):
-        cx = bx + i * (block_size + 4)
-        dim = 0.4 + 0.6 * (i / max(n - 1, 1))
-        r, g, b = accent
-        fill = (int(r * dim * 0.35), int(g * dim * 0.35), int(b * dim * 0.35))
-        border = (int(r * dim), int(g * dim), int(b * dim))
-        draw.rounded_rectangle([cx, cy, cx + block_size, cy + block_size],
-                               radius=6, fill=fill, outline=border, width=2)
-        tw = val_font.getlength(str(val))
-        draw.text((cx + (block_size - tw) / 2, cy + (block_size - 18) / 2),
-                  str(val), fill=(220, 220, 240), font=val_font)
-
-    ex = bx + total_w + 8
-    draw.text((ex, cy + block_size // 2 - 8), ">>",
-              fill=accent, font=_info_font(20, bold=True))
-    draw.text((ex, cy + block_size + 6), "enqueue",
-              fill=accent, font=label_font)
-
-
-def _draw_list_index(draw: ImageDraw.Draw, text: str,
-                     accent: tuple, theme: dict,
-                     x: int, y: int, w: int, h: int):
-    """Row of indexed boxes showing list elements."""
-    vals = _extract_list_values(text)
-    n = len(vals)
-    box_w = min(58, (w - 40) // max(n, 1))
-    total = box_w * n + (n - 1) * 3
-    bx = x + (w - total) // 2
-    cy = y + h // 3
-    val_font = _info_mono(18)
-    idx_font = _info_font(14)
-
-    for i, val in enumerate(vals):
-        cx = bx + i * (box_w + 3)
-        r, g, b = accent
-        fill = (r // 6, g // 6, b // 6)
-        draw.rounded_rectangle([cx, cy, cx + box_w, cy + box_w],
-                               radius=4, fill=fill, outline=accent, width=1)
-        tw = val_font.getlength(str(val))
-        draw.text((cx + (box_w - tw) / 2, cy + (box_w - 18) / 2),
-                  str(val), fill=(220, 220, 240), font=val_font)
-        iw = idx_font.getlength(str(i))
-        draw.text((cx + (box_w - iw) / 2, cy + box_w + 6),
-                  str(i), fill=(120, 120, 140), font=idx_font)
-
-    draw.text((bx, cy - 28), "index:", fill=(140, 140, 160), font=idx_font)
-
-
-def _draw_flow_diagram(draw: ImageDraw.Draw, text: str,
-                       accent: tuple, theme: dict,
-                       x: int, y: int, w: int, h: int):
-    """Vertical flowchart with boxes connected by arrows."""
-    steps = _extract_flow_steps(text)
-    box_w = w - 60
-    box_h = min(38, (h - 20) // max(len(steps), 1) - 24)
-    bx = x + (w - box_w) // 2
-    step_font = _info_font(16, bold=True)
-    arrow_font = _info_font(16)
-
-    cy = y + 4
-    for i, step in enumerate(steps):
-        r, g, b = accent
-        fill = (r // 6, g // 6, b // 6)
-        draw.rounded_rectangle([bx, cy, bx + box_w, cy + box_h],
-                               radius=8, fill=fill, outline=accent, width=1)
-        label = step.strip().rstrip(":.")[:28]
-        tw = step_font.getlength(label)
-        draw.text((bx + (box_w - tw) / 2, cy + (box_h - 16) / 2),
-                  label, fill=(210, 210, 230), font=step_font)
-        cy += box_h
-
-        if i < len(steps) - 1:
-            mid_x = bx + box_w // 2
-            draw.line([mid_x, cy, mid_x, cy + 16], fill=accent, width=2)
-            draw.polygon([(mid_x - 5, cy + 12), (mid_x + 5, cy + 12),
-                          (mid_x, cy + 20)], fill=accent)
-            cy += 24
-
-
-def _draw_compare_diagram(draw: ImageDraw.Draw, text: str,
-                          accent: tuple, theme: dict,
-                          x: int, y: int, w: int, h: int):
-    """Two-column comparison with checkmark/X icons."""
-    col_w = (w - 30) // 2
-    good_x = x
-    bad_x = x + col_w + 30
-    header_font = _info_font(17, bold=True)
-    item_font = _info_font(15)
-    dim_accent = _dim_color(accent, 0.5)
-
-    draw.text((good_x + 20, y), "Better", fill=accent, font=header_font)
-    draw.rectangle([good_x, y + 24, good_x + col_w, y + 26], fill=accent)
-
-    draw.text((bad_x + 20, y), "Worse", fill=(180, 100, 100), font=header_font)
-    draw.rectangle([bad_x, y + 24, bad_x + col_w, y + 26],
-                   fill=(180, 100, 100))
-
-    good_items = _re_module.findall(
-        r"(?:efficien|better|fast|clean|simple|optim|built-in|O\(n\)|O\(1\))"
-        r"[^.\n]{0,30}", text, _re_module.I)
-    bad_items = _re_module.findall(
-        r"(?:inefficien|slow|bad|complex|O\(n.?2\)|O\(n²\)|overhead|manual)"
-        r"[^.\n]{0,30}", text, _re_module.I)
-
-    cy = y + 36
-    for item in (good_items or ["Efficient", "Clean"])[:4]:
-        label = item.strip()[:22]
-        draw.text((good_x, cy), ">>", fill=accent, font=item_font)
-        draw.text((good_x + 22, cy), label, fill=(180, 200, 180), font=item_font)
-        cy += 26
-
-    cy = y + 36
-    for item in (bad_items or ["Inefficient", "Slow"])[:4]:
-        label = item.strip()[:22]
-        draw.text((bad_x, cy), "x", fill=(180, 100, 100), font=item_font)
-        draw.text((bad_x + 16, cy), label, fill=(160, 140, 140), font=item_font)
-        cy += 26
-
-
-def _draw_api_diagram(draw: ImageDraw.Draw, text: str,
-                      accent: tuple, theme: dict,
-                      x: int, y: int, w: int, h: int):
-    """Client-server request/response flow diagram."""
-    box_w = 100
-    box_h = 50
-    label_font = _info_font(16, bold=True)
-    arrow_font = _info_font(13)
-
-    cx = x + 30
-    sy = y + h // 2 - box_h // 2
-
-    r, g, b = accent
-    client_fill = (r // 6, g // 6, b // 6)
-    draw.rounded_rectangle([cx, sy, cx + box_w, sy + box_h],
-                           radius=8, fill=client_fill, outline=accent, width=2)
-    cw = label_font.getlength("Client")
-    draw.text((cx + (box_w - cw) / 2, sy + 14), "Client",
-              fill=(220, 220, 240), font=label_font)
-
-    sx = x + w - box_w - 30
-    server_fill = (r // 8, g // 8, b // 8)
-    draw.rounded_rectangle([sx, sy, sx + box_w, sy + box_h],
-                           radius=8, fill=server_fill, outline=accent, width=2)
-    sw = label_font.getlength("Server")
-    draw.text((sx + (box_w - sw) / 2, sy + 14), "Server",
-              fill=(220, 220, 240), font=label_font)
-
-    arrow_y1 = sy + 12
-    arrow_y2 = sy + box_h - 12
-    ax1 = cx + box_w + 8
-    ax2 = sx - 8
-
-    draw.line([ax1, arrow_y1, ax2, arrow_y1], fill=accent, width=2)
-    draw.polygon([(ax2 - 8, arrow_y1 - 5), (ax2 - 8, arrow_y1 + 5),
-                  (ax2, arrow_y1)], fill=accent)
-    rw = arrow_font.getlength("Request")
-    draw.text(((ax1 + ax2 - rw) / 2, arrow_y1 - 18), "Request",
-              fill=accent, font=arrow_font)
-
-    draw.line([ax2, arrow_y2, ax1, arrow_y2],
-              fill=(120, 200, 120), width=2)
-    draw.polygon([(ax1 + 8, arrow_y2 - 5), (ax1 + 8, arrow_y2 + 5),
-                  (ax1, arrow_y2)], fill=(120, 200, 120))
-    rw2 = arrow_font.getlength("Response")
-    draw.text(((ax1 + ax2 - rw2) / 2, arrow_y2 + 6), "Response",
-              fill=(120, 200, 120), font=arrow_font)
-
-
-def _draw_key_metric(draw: ImageDraw.Draw, text: str,
-                     accent: tuple, theme: dict,
-                     x: int, y: int, w: int, h: int):
-    """Styled callout panel with the heading as a key insight."""
-    heading = _extract_heading(text)
-    quote_font = _info_font(28, bold=True)
-    body_font_sm = _info_font(16)
-
-    draw.text((x + 4, y), '"', fill=accent,
-              font=_info_font(48, bold=True))
-
-    qy = y + 40
-    words = heading.split()
-    line = ""
-    max_w = w - 20
-    for word in words:
-        test = f"{line} {word}".strip()
-        if quote_font.getlength(test) > max_w and line:
-            draw.text((x + 10, qy), line, fill=(220, 220, 240),
-                      font=quote_font)
-            qy += 34
-            line = word
-        else:
-            line = test
-    if line:
-        draw.text((x + 10, qy), line, fill=(220, 220, 240),
-                  font=quote_font)
-        qy += 40
-
-    draw.rectangle([x + 10, qy, x + 60, qy + 3], fill=accent)
-
-
-_INFOGRAPHIC_DRAWERS = {
-    "COMPLEXITY": _draw_complexity_chart,
-    "STACK": _draw_stack_diagram,
-    "QUEUE": _draw_queue_diagram,
-    "LIST_INDEX": _draw_list_index,
-    "FLOW": _draw_flow_diagram,
-    "COMPARE": _draw_compare_diagram,
-    "API_NET": _draw_api_diagram,
-    "KEY_METRIC": _draw_key_metric,
-}
-
-
-def _draw_infographic_panel(draw: ImageDraw.Draw, slide_text: str,
-                            info_type: str, accent: tuple, theme: dict,
-                            x: int, y: int, w: int, h: int):
-    """Draw the infographic panel background, label, and content."""
-    bg = tuple(min(255, c + 12) for c in theme["bot"])
-    draw.rounded_rectangle([x, y, x + w, y + h], radius=12, fill=bg)
-    draw.rectangle([x, y, x + w, y + 3], fill=accent)
-
-    label = _INFO_LABELS.get(info_type, "INSIGHT")
-    label_font = _info_font(13, bold=True)
-    draw.text((x + INFOGRAPHIC_PAD, y + 12), label,
-              fill=accent, font=label_font)
-
-    content_y = y + 38
-    content_h = h - 50
-    drawer = _INFOGRAPHIC_DRAWERS.get(info_type)
-    if drawer:
-        drawer(draw, slide_text, accent, theme,
-               x + INFOGRAPHIC_PAD, content_y,
-               w - INFOGRAPHIC_PAD * 2, content_h)
+    png_path = os.path.join(
+        str(cfg.CONTENT_DIR),
+        f"infographic_{video_idx}_page{slide_num}.png",
+    )
+    if not os.path.exists(png_path):
+        return None
+    try:
+        return Image.open(png_path).convert("RGBA")
+    except Exception:
+        return None
 
 
 def render_slide(text: str, slide_num: int = 0,
@@ -1000,15 +591,17 @@ def render_slide(text: str, slide_num: int = 0,
 
     _draw_decorations(draw, accent, slide_num)
 
-    # Detect infographic and set split layout
-    info_type = _detect_infographic_type(text)
-    if info_type:
+    # Load pre-generated infographic PNG and set split layout
+    info_img = _load_infographic_png(video_idx, slide_num)
+    if info_img is not None:
         margin_x = TEXT_X_WITH_INFO
         avail_w = TEXT_W_WITH_INFO
-        info_panel_h = HEIGHT - SLIDE_MARGIN_TOP - 80
-        _draw_infographic_panel(draw, text, info_type, accent, theme,
-                                INFOGRAPHIC_X, SLIDE_MARGIN_TOP,
-                                INFOGRAPHIC_W, info_panel_h)
+        panel_h = HEIGHT - SLIDE_MARGIN_TOP - 80
+        info_resized = info_img.resize(
+            (INFOGRAPHIC_W, panel_h), Image.LANCZOS,
+        )
+        img.paste(info_resized, (INFOGRAPHIC_X, SLIDE_MARGIN_TOP),
+                  info_resized if info_resized.mode == "RGBA" else None)
     else:
         margin_x = SLIDE_MARGIN_X
         avail_w = WIDTH - SLIDE_MARGIN_X * 2
@@ -1206,34 +799,83 @@ def _wrap_line_count(draw: ImageDraw.Draw, text: str,
 
 # ── Title card renderer ──────────────────────────────────────────────────────
 
+def _wrap_text_center(draw, text, font, max_width):
+    """Split text into centered lines that fit within max_width."""
+    words = text.split()
+    lines, line = [], ""
+    for w in words:
+        test = f"{line} {w}".strip()
+        if font.getlength(test) > max_width and line:
+            lines.append(line)
+            line = w
+        else:
+            line = test
+    if line:
+        lines.append(line)
+    return lines
+
+
 def render_title_card(title: str, subtitle: str = "",
                       video_idx: int = 0) -> Image.Image:
-    """Render a title card with themed gradient background."""
+    """Render a visually rich title card with series branding and topic name."""
     theme = _get_theme(video_idx)
     accent = _get_accent(video_idx)
-    top = tuple(max(0, c - 4) for c in theme["top"])
-    bot = tuple(min(255, c + 10) for c in theme["bot"])
-    img = _gradient_bg_fast(top=top, bot=bot)
+    dim_accent = tuple(c // 3 for c in accent)
+    img = _gradient_bg_fast(top=theme["top"], bot=theme["bot"])
     draw = ImageDraw.Draw(img)
 
-    draw.rectangle([0, 0, WIDTH, 5], fill=accent)
+    draw.rectangle([0, 0, WIDTH, 6], fill=accent)
+    draw.rectangle([0, HEIGHT - 6, WIDTH, HEIGHT], fill=accent)
 
-    tf = _font(UI_BOLD, 56)
-    tw = tf.getlength(title)
-    tx = (WIDTH - tw) / 2
-    ty = HEIGHT / 2 - 60
-    draw.text((tx + 2, ty + 2), title, fill=(0, 0, 0), font=tf)
-    draw.text((tx, ty), title, fill=(255, 255, 255), font=tf)
+    draw.rectangle([60, 80, 64, HEIGHT - 80], fill=dim_accent)
+    draw.rectangle([WIDTH - 64, 80, WIDTH - 60, HEIGHT - 80], fill=dim_accent)
 
-    uw = min(tw + 40, WIDTH - 200)
-    ux = (WIDTH - uw) / 2
-    draw.rectangle([ux, ty + 72, ux + uw, ty + 75], fill=accent)
+    sq = 36
+    for x, y in [(60, 80), (WIDTH - 60 - sq, 80),
+                 (60, HEIGHT - 80 - sq), (WIDTH - 60 - sq, HEIGHT - 80 - sq)]:
+        draw.rectangle([x, y, x + sq, y + sq], outline=dim_accent, width=2)
 
-    if subtitle:
-        sf = _font(UI_FONT, 32)
-        sw = sf.getlength(subtitle)
-        draw.text(((WIDTH - sw) / 2, ty + 100), subtitle,
-                  fill=(180, 180, 200), font=sf)
+    cx = WIDTH // 2
+
+    series_font = _font(UI_LIGHT, 28)
+    series_text = "PYTHON CONCEPTS"
+    sw = series_font.getlength(series_text)
+    series_y = 260
+    draw.text((cx - sw / 2, series_y), series_text,
+              fill=accent, font=series_font)
+
+    sep_w = 80
+    sep_y = series_y + 46
+    draw.rectangle([cx - sep_w, sep_y, cx + sep_w, sep_y + 2], fill=accent)
+
+    topic = title.split("(")[0].strip() if "(" in title else title
+    topic = topic.strip()[:80]
+
+    topic_font = _font(UI_BOLD, 64)
+    max_w = WIDTH - 320
+    lines = _wrap_text_center(draw, topic, topic_font, max_w)
+    if len(lines) > 3:
+        topic_font = _font(UI_BOLD, 52)
+        lines = _wrap_text_center(draw, topic, topic_font, max_w)
+
+    line_h = 80
+    topic_y = sep_y + 30
+    for line in lines:
+        lw = topic_font.getlength(line)
+        draw.text((cx - lw / 2 + 3, topic_y + 3), line,
+                  fill=(0, 0, 0), font=topic_font)
+        draw.text((cx - lw / 2, topic_y), line,
+                  fill=(255, 255, 255), font=topic_font)
+        topic_y += line_h
+
+    sep2_y = topic_y + 10
+    draw.rectangle([cx - sep_w, sep2_y, cx + sep_w, sep2_y + 2], fill=accent)
+
+    tag_font = _font(UI_FONT, 26)
+    tag = "Let\u2019s break it down  \u25B6"
+    tw_tag = tag_font.getlength(tag)
+    draw.text((cx - tw_tag / 2, HEIGHT - 120), tag,
+              fill=accent, font=tag_font)
 
     return img
 
@@ -1324,8 +966,15 @@ def generate_slide_video(slides_text: list[str], output_path: str,
                          fade_frames: int = 10,
                          audio_path: Optional[str] = None,
                          video_idx: int = 0,
-                         highlight_timings: list = None):
+                         highlight_timings: list = None,
+                         intro_frame: Optional[Image.Image] = None,
+                         intro_seconds: int = 3):
     """Generate a presentation video with narration-synced highlighting.
+
+    intro_frame (optional): a Pillow Image shown for intro_seconds at the
+        start of the video.  Those seconds are borrowed from slide 1's
+        duration so the total video length stays unchanged and audio stays
+        perfectly in sync with the narration.
 
     highlight_timings (optional): one entry per slide.  Each entry is either
         None  (use heuristic) or a list[int] of per-element frame counts
@@ -1346,7 +995,19 @@ def generate_slide_video(slides_text: list[str], output_path: str,
 
     LEAD_IN_FRAMES = FPS  # ~1s lead-in for heuristic mode
 
+    # ── Intro title card (borrows time from slide 1) ──────────────────
     prev_img = None
+    if intro_frame is not None and intro_seconds > 0 and durations[0] > intro_seconds + 2:
+        intro_frames = intro_seconds * FPS
+        black = Image.new("RGB", (WIDTH, HEIGHT), (0, 0, 0))
+        fade_in = FPS // 2
+        for f in range(fade_in):
+            writer.write_frame(_fade(black, intro_frame, (f + 1) / fade_in))
+        writer.write_frames(intro_frame, intro_frames - fade_in)
+        prev_img = intro_frame
+        durations = list(durations)
+        durations[0] -= intro_seconds
+
     for i, (text, dur) in enumerate(zip(slides_text, durations)):
         weights = _highlightable_weights(text)
         hold_frames = dur * FPS

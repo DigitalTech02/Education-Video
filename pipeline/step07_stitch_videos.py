@@ -2,12 +2,10 @@
 Step 7 – Stitch all video segments into final videos.
 
 Segment order (designed for retention):
-  1. Hook clip (3s provocative question — wins first 3 seconds)
-  2. Title card (4s branding)
-  3. Presentation slides (concept explanation with narration)
-  4. Transition card (bridge to code demo)
-  5. Code animation (typing demo with narration)
-  6. Outro (3s subscribe CTA)
+  1. Presentation slides (concept explanation with narration — starts immediately)
+  2. Transition card (bridge to code demo)
+  3. Code animation (typing demo with narration)
+  4. Outro (3s subscribe CTA)
 
 All segments are re-encoded to a common resolution/fps before concatenation.
 """
@@ -28,14 +26,7 @@ def run(start: int = None, end: int = None):
         print(f"\n[Step 7] {idx}/{end}: stitching video segments...")
 
         vid_dir = str(cfg.FIRST_SLIDE_VIDEO_DIR)
-        segments = []
-
-        hook = os.path.join(vid_dir, f"hook_{idx}.mp4")
-        if os.path.exists(hook):
-            segments.append(hook)
-
-        segments += [
-            os.path.join(vid_dir, f"title_{idx}.mp4"),
+        segments = [
             os.path.join(str(cfg.PDF_VIDEO_DIR), f"presentation_{idx}.mp4"),
             os.path.join(vid_dir, f"transition_{idx}.mp4"),
             os.path.join(str(cfg.HTML_VIDEO_DIR), f"code_animation_{idx}_output.mp4"),

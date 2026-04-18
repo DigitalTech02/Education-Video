@@ -35,17 +35,17 @@ FFMPEG_PATH = os.getenv("FFMPEG_PATH", "ffmpeg")
 FFPROBE_PATH = os.getenv("FFPROBE_PATH", str(Path(os.getenv("FFMPEG_PATH", "ffprobe")).parent / "ffprobe.exe"))
 
 # ── OpenAI settings ─────────────────────────────────────────────────────────
-OPENAI_MODEL = "gpt-4o-mini"
+OPENAI_MODEL = "gpt-4.1-mini"
 # Step 1b (slide + code narration): use a stronger model for denser, pro voiceover
-OPENAI_NARRATION_MODEL = os.getenv("OPENAI_NARRATION_MODEL", "gpt-4o")
+OPENAI_NARRATION_MODEL = os.getenv("OPENAI_NARRATION_MODEL", "gpt-4.1")
 
 # ── Content / language ─────────────────────────────────────────────────────
 LANGUAGE = "Python"
 SERIES_TITLE = "Python Concepts"
 
 # ── Item range to process (change per batch) ────────────────────────────────
-START_INDEX = 13
-END_INDEX = 13
+START_INDEX = 18
+END_INDEX = 18
 
 # ── Typing animation settings ──────────────────────────────────────────────
 TYPING_SPEED_MS = 200          # milliseconds per character
@@ -120,6 +120,7 @@ SLIDE_THEMES = [
 
 # ── Slide infographics (contextual right-side panel on presentation slides) ─
 SHOW_SLIDE_INFOGRAPHIC = True
+INFOGRAPHIC_MODEL = "gpt-4.1"
 
 # ── Background music tracks (rotated per video) ────────────────────────────
 MUSIC_TRACKS = [
@@ -128,7 +129,7 @@ MUSIC_TRACKS = [
 
 # ── Ideas list (the content topics for this batch) ──────────────────────────
 IDEAS = [
-    "Lets learn Radix Sort in Python",
+    "Lets learn Sorting Algorithm - Bubble Sort in Python",
 ]
 
 
