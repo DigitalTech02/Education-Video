@@ -73,27 +73,28 @@ def _channel_teaching_strategy() -> str:
     )
 
 
-_SLIDE_ROLE_SEQUENCE = [
-    "HOOK",
-    "WHY_IT_MATTERS",
-    "CORE_CONCEPT",
-    "VISUAL_ANALOGY",
-    "CODE_WALKTHROUGH",
-    "INTERVIEW_CORNER",
-    "INTERVIEW_FOLLOWUP",
-    "COMMON_PITFALL",
-    "PERFORMANCE_COMPLEXITY",
-    "CHALLENGE",
-    "RECAP",
-]
-
-
 def _build_lesson_outline(
-    client: OpenAI, idea: str, teaching_strategy: str, n_slides: int
+    client: OpenAI, idea: str, teaching_strategy: str, slide_roles: list[str]
 ) -> dict:
     model = getattr(cfg, "OPENAI_LESSON_MODEL", cfg.OPENAI_MODEL)
-    roles = _SLIDE_ROLE_SEQUENCE[: max(1, n_slides)]
+    n_slides = len(slide_roles)
+    roles = slide_roles
     roles_lines = "\n".join(f"  {i+1}. {r}" for i, r in enumerate(roles))
+    interview_rule = (
+        "- INTERVIEW_CORNER vs INTERVIEW_FOLLOWUP must differ: corner = how to frame the answer; "
+        "follow-up = likely next question + hint.\n"
+    )
+    if "INTERVIEW_FOLLOWUP" not in roles:
+        interview_rule = (
+            "- Only INTERVIEW_CORNER is in this plan: put main framing plus 1–2 likely follow-up "
+            "questions with short hints on that single slide.\n"
+        )
+    extra = ""
+    if "PRACTICE_VARIATION" in roles:
+        extra += (
+            "- PRACTICE_VARIATION: a second small worked path (different input, tweak, or edge) that "
+            "reuses the same core idea — not a new algorithm.\n"
+        )
     user = f"""Topic for a {cfg.LANGUAGE} YouTube tutorial: {idea}
 
 Channel teaching strategy (follow for examples, tone, and level of detail):
@@ -112,8 +113,7 @@ Return a single JSON object with these keys:
 
 Rules:
 - slide_plan length must be exactly {n_slides}; each slide_plan[i].role must equal the i-th role from the numbered list above.
-- INTERVIEW_CORNER vs INTERVIEW_FOLLOWUP must differ: corner = how to frame the answer; follow-up = likely next question + hint.
-- RECAP slide plan is synthesis only; no new topics.
+{interview_rule}{extra}- RECAP slide plan is synthesis only; no new topics.
 - No duplicate "focus" ideas across slides.
 """
     return _chat_json(client, model, user)
@@ -241,8 +241,10 @@ def run(start: int = None, end: int = None, ideas: list[str] = None):
     os.makedirs(out, exist_ok=True)
 
     client = OpenAI(api_key=cfg.OPENAI_API_KEY)
-    n_slides = getattr(cfg, "TARGET_SLIDE_COUNT", 10)
+    slide_roles = cfg.get_slide_roles()
+    n_slides = len(slide_roles)
     max_lines = getattr(cfg, "CODE_MAX_LINES", 45)
+    vlen = cfg.get_video_length_target()
 
     for offset, idea in enumerate(ideas):
         idx = start + offset
@@ -250,10 +252,11 @@ def run(start: int = None, end: int = None, ideas: list[str] = None):
             break
 
         print(f"\n[Step 1] {idx}/{end}: {idea[:60]}...")
+        print(f"  Video length preset: {vlen} (~{n_slides} slides); code line budget: {max_lines}")
 
         teaching_strategy = _channel_teaching_strategy()
 
-        outline = _build_lesson_outline(client, idea, teaching_strategy, n_slides)
+        outline = _build_lesson_outline(client, idea, teaching_strategy, slide_roles)
         outline_path = os.path.join(out, f"lesson_outline_{idx}.json")
         with open(outline_path, "w", encoding="utf-8") as f:
             json.dump(outline, f, indent=2)
@@ -271,6 +274,8 @@ Lesson outline (follow code_strategy; align names and behavior with the lesson):
 {outline_blob}
 
 Requirements:
+- Video length preset only reduces slide count and slide narration — NOT this file. Keep the demo
+  substantive and interview-useful up to the line limit; do not shrink the editor example for shorter videos.
 - Maximum {max_lines} lines total (including comments and blank lines).
 - Start with a brief real-world mini-scenario in a comment.
 - Include TWO implementations in one file:
@@ -283,6 +288,11 @@ Requirements:
 - Output ONLY the code — no markdown fences, no explanation outside comments.
 """
 
+        challenge_line = (
+            "- CHALLENGE slide: give a specific homework-style task.\n"
+            if "CHALLENGE" in slide_roles
+            else "- There is no CHALLENGE slide in this plan; weave a tiny \"try this\" hint into COMMON_PITFALL or RECAP if needed.\n"
+        )
         expl_prompt = f"""Create a Marp-style slide deck (markdown) for a YouTube tutorial.
 
 Topic: {idea}
@@ -297,10 +307,10 @@ Structure:
 - Use ## for slide titles (one clear title per slide).
 - 5-12 lines of content per slide (bullets, sub-bullets with two spaces before '- ', inline `code`).
 - Include ```python fenced blocks ONLY on the CODE_WALKTHROUGH slide (and keep code consistent with the lesson; concise excerpts, not the entire long file unless necessary).
-- Two distinct interview-focused slides (INTERVIEW_CORNER and INTERVIEW_FOLLOWUP): use '> ' blockquotes for interview tips, include at least one "Follow-up:" sub-bullet on the second interview slide.
+- Interview slides: if the outline includes both INTERVIEW_CORNER and INTERVIEW_FOLLOWUP, use two slides with '> ' blockquotes and at least one "Follow-up:" sub-bullet on INTERVIEW_FOLLOWUP. If only INTERVIEW_CORNER appears, combine main answer + follow-ups on that one slide.
+- If the outline includes PRACTICE_VARIATION: one slide with a second tiny example or variation (same pattern, different input or twist).
 - PERFORMANCE_COMPLEXITY slide: state Big-O plainly and when it matters.
-- CHALLENGE slide: give a specific homework-style task.
-- RECAP slide: exactly the three recap_takeaways from the outline as bullets, plus one short closing line — no new topics.
+{challenge_line}- RECAP slide: exactly the three recap_takeaways from the outline as bullets, plus one short closing line — no new topics.
 
 Rules:
 - No filler like "In this video we will..."

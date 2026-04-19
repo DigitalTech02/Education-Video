@@ -43,9 +43,118 @@ OPENAI_LESSON_MODEL = os.getenv("OPENAI_LESSON_MODEL", OPENAI_MODEL)
 OPENAI_NARRATION_MODEL = os.getenv("OPENAI_NARRATION_MODEL", "gpt-4.1")
 
 # Pedagogy / content shape
-# Full arc: hook → why → concept → analogy → code → 2 interview slides → pitfall → complexity → challenge → recap
-TARGET_SLIDE_COUNT = 11
-CODE_MAX_LINES = 45
+# ── Video length presets (slide count + narration density) ─────────────────
+# Set VIDEO_LENGTH_TARGET to 7 | 10 | 15 | 20 (or 20+). Env: VIDEO_LENGTH_TARGET=15
+# Shorter targets use fewer slides and tighter slide voiceover — they do NOT reduce
+# CODE_MAX_LINES or code-segment narration (editor demo stays substantive).
+_VIDEO_LENGTH_TARGET_RAW = os.getenv("VIDEO_LENGTH_TARGET", "10").strip().lower()
+
+
+def _normalize_video_length_key(key: str) -> str:
+    k = (key or "15").strip().lower().rstrip("+")
+    aliases = {"long": "20", "extended": "20", "full": "20", "20+": "20"}
+    k = aliases.get(k, k)
+    if k not in ("7", "10", "15", "20"):
+        return "10"
+    return k
+
+
+_VIDEO_LENGTH_TARGET = _normalize_video_length_key(_VIDEO_LENGTH_TARGET_RAW)
+
+# Marp slide roles per target (order matters for step 1 outline). RECAP is always last.
+_SLIDE_ROLE_PRESETS: dict[str, list[str]] = {
+    # ~7 min: essentials + code; one interview slide; perf + pitfalls combined on one card
+    "7": [
+        "HOOK",
+        "WHY_IT_MATTERS",
+        "CORE_CONCEPT",
+        "CODE_WALKTHROUGH",
+        "INTERVIEW_CORNER",
+        "PERFORMANCE_COMPLEXITY",
+        "RECAP",
+    ],
+    # ~10 min: full teaching arc but drops standalone CHALLENGE (fold hint into recap/pitfall)
+    "10": [
+        "HOOK",
+        "WHY_IT_MATTERS",
+        "CORE_CONCEPT",
+        "VISUAL_ANALOGY",
+        "CODE_WALKTHROUGH",
+        "INTERVIEW_CORNER",
+        "INTERVIEW_FOLLOWUP",
+        "COMMON_PITFALL",
+        "PERFORMANCE_COMPLEXITY",
+        "RECAP",
+    ],
+    # ~15 min: default full arc
+    "15": [
+        "HOOK",
+        "WHY_IT_MATTERS",
+        "CORE_CONCEPT",
+        "VISUAL_ANALOGY",
+        "CODE_WALKTHROUGH",
+        "INTERVIEW_CORNER",
+        "INTERVIEW_FOLLOWUP",
+        "COMMON_PITFALL",
+        "PERFORMANCE_COMPLEXITY",
+        "CHALLENGE",
+        "RECAP",
+    ],
+    # 20+ min: extra practice slide before recap
+    "20": [
+        "HOOK",
+        "WHY_IT_MATTERS",
+        "CORE_CONCEPT",
+        "VISUAL_ANALOGY",
+        "CODE_WALKTHROUGH",
+        "INTERVIEW_CORNER",
+        "INTERVIEW_FOLLOWUP",
+        "COMMON_PITFALL",
+        "PERFORMANCE_COMPLEXITY",
+        "CHALLENGE",
+        "PRACTICE_VARIATION",
+        "RECAP",
+    ],
+}
+
+# Scales slide voiceover word targets in step 1b (code narration unchanged).
+_NARRATION_WORD_SCALE_BY_TARGET: dict[str, float] = {
+    "7": 0.55,
+    "10": 0.78,
+    "15": 1.0,
+    "20": 1.1,
+}
+
+
+def get_video_length_target() -> str:
+    """Active preset key: '7', '10', '15', or '20'."""
+    return _VIDEO_LENGTH_TARGET
+
+
+def set_video_length_target(key: str) -> None:
+    """Override preset for this process (e.g. main.py --length)."""
+    global _VIDEO_LENGTH_TARGET
+    _VIDEO_LENGTH_TARGET = _normalize_video_length_key(key)
+
+
+def get_slide_roles() -> list[str]:
+    """Slide role sequence for the active VIDEO_LENGTH_TARGET."""
+    return list(_SLIDE_ROLE_PRESETS[_VIDEO_LENGTH_TARGET])
+
+
+def get_target_slide_count() -> int:
+    return len(get_slide_roles())
+
+
+def get_narration_word_scale() -> float:
+    """Multiplier for slide (not code) narration word ranges."""
+    return float(_NARRATION_WORD_SCALE_BY_TARGET[_VIDEO_LENGTH_TARGET])
+
+
+# Back-compat: equals full 15-minute arc length (11). Prefer get_target_slide_count().
+TARGET_SLIDE_COUNT = len(_SLIDE_ROLE_PRESETS["15"])
+
+CODE_MAX_LINES = 65
 RECAP_VIDEO_SECONDS = 5
 OUTRO_VIDEO_SECONDS = 8
 
@@ -54,8 +163,8 @@ LANGUAGE = "Python"
 SERIES_TITLE = "Python Concepts"
 
 # ── Item range to process (change per batch) ────────────────────────────────
-START_INDEX = 21
-END_INDEX = 21
+START_INDEX = 22
+END_INDEX = 22
 
 # ── Typing animation settings ──────────────────────────────────────────────
 TYPING_SPEED_MS = 200          # milliseconds per character
@@ -235,6 +344,9 @@ Fail if:
 - Content prioritizes style over clarity
 """.strip()
 
+# Optional: text used only for step 1b voiceover prompts. If unset/empty, the OUTPUT STRUCTURE block
+# above is stripped automatically so TTS does not echo labels like "Title", "Hook", "INTUITION".
+CHANNEL_NARRATION_STRATEGY = ""
 
 
 
@@ -314,7 +426,7 @@ MUSIC_TRACKS = [
 
 # ── Ideas list (the content topics for this batch) ──────────────────────────
 IDEAS = [
-    "Lets learn Dynamic Programming - Fibonacci Series in Python",
+    "Organize code using modules and packages for better structure.",
 ]
 
 

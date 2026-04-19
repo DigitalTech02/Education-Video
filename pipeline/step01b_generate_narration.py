@@ -29,7 +29,9 @@ NARRATOR_SYSTEM = (
     "You are a clear senior Python instructor recording voiceover — teaching-first, not storytelling. "
     "When multiple slides are provided, you must not repeat points that belong "
     "on other slides — add new value each time. You speak plainly for learners "
-    "and interview prep; you never read bullet labels robotically."
+    "and interview prep; you never read bullet labels robotically. "
+    "Never say aloud internal outline labels (Title, Hook, Intuition, Problem, Recap, slide roles, "
+    "or ALL-CAPS section names); those exist only for authors, not for listeners."
 )
 
 DIAGRAM_SYSTEM = (
@@ -91,9 +93,23 @@ def _ask_gpt(
     return resp.choices[0].message.content.strip()
 
 
+# Written for step 1 (slides/code); if pasted verbatim into narration prompts, models echo
+# "Title", "Hook", "INTUITION", etc. — strip that block for TTS.
+_OUTPUT_STRUCTURE_BLOCK = re.compile(
+    r"(?ms)^\s*OUTPUT\s+STRUCTURE\s*(?:\([^)]*\))?\s*:.*?(?=^\s*---\s*$)",
+    re.IGNORECASE,
+)
+
+
 def _channel_teaching_strategy_for_voiceover() -> str:
+    """Pedagogy for the narrator only — never include author-facing outline headings."""
+    raw = (getattr(cfg, "CHANNEL_NARRATION_STRATEGY", None) or "").strip()
+    if raw:
+        return raw
     s = (getattr(cfg, "CHANNEL_TEACHING_STRATEGY", "") or "").strip()
     if s:
+        s = _OUTPUT_STRUCTURE_BLOCK.sub("", s).strip()
+        s = re.sub(r"\n{3,}", "\n\n", s)
         return s
     return (
         "Teach clearly: motivation in one beat, then concepts and code; avoid long anecdotes or padding."
@@ -170,10 +186,14 @@ Use only ASCII in strings. No markdown. If unsure, use flowchart with 3 steps.""
 
 
 def _target_word_range(enriched_text: str) -> tuple[int, int]:
+    """Slide narration only; code narration uses full targets (editor demo stays rich)."""
+    scale = float(cfg.get_narration_word_scale())
     words_on_slide = len(enriched_text.split())
     lines = len([ln for ln in enriched_text.splitlines() if ln.strip()])
-    lo = max(110, min(260, 45 + lines * 28 + words_on_slide // 4))
-    hi = min(380, lo + 100)
+    base_lo = max(110, min(260, 45 + lines * 28 + words_on_slide // 4))
+    base_hi = min(380, base_lo + 100)
+    lo = max(60, int(round(base_lo * scale)))
+    hi = max(lo + 35, int(round(base_hi * scale)))
     return lo, hi
 
 
@@ -336,10 +356,12 @@ def run(start: int = None, end: int = None, ideas: list[str] = None):
                 f"{prev_hint}{next_hint}"
                 f"You record voiceover for slide {page_num} ONLY.\n"
                 f"On-screen text for THIS slide:\n---\n{enriched}\n---\n\n"
-                f"Channel teaching strategy (follow — teaching-first, stay on topic):\n"
+                f"Channel teaching strategy (behavior only — do NOT speak these as headings or labels):\n"
                 f"{strategy_block}\n\n"
                 f"Style:\n"
                 f"- Instructional and direct; at most one rhetorical question; no storytelling padding\n"
+                f"- Never say words like Title, Hook, Intuition, Problem, Recap, or similar outline metadata; "
+                f"paraphrase the ideas in natural speech only\n"
                 f"{hook_instruction}"
                 f"{cta_instruction}"
                 f"- Target {w_lo}–{w_hi} words\n"
@@ -382,11 +404,13 @@ def run(start: int = None, end: int = None, ideas: list[str] = None):
             code_word_hi = code_word_lo + 120
             code_prompt = (
                 f"You walk viewers through a live coding demo. Theme: {idea}.\n\n"
-                f"Channel teaching strategy (follow — teach, do not pad with stories):\n"
+                f"Channel teaching strategy (behavior only — do not speak outline labels aloud):\n"
                 f"{_channel_teaching_strategy_for_voiceover()}\n\n"
                 f"Full lesson context (slides summary):\n{enriched_deck[:3500]}\n\n"
                 f"Code:\n```\n{code_text}\n```\n\n"
                 f"Rules:\n"
+                f"- Never say Title, Hook, Intuition, or other lesson-outline headings; natural speech only.\n"
+                f"- Shorter video presets do NOT shorten this walkthrough — cover the full file clearly.\n"
                 f"- Aim for {code_word_lo}–{code_word_hi} words (deeper teaching than the "
                 f"raw typing duration ~{code_duration}s — it is fine to be thoughtful)\n"
                 f"- Start with a one-sentence roadmap of what the file demonstrates\n"

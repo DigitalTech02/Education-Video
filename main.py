@@ -112,9 +112,21 @@ def main():
     parser.add_argument("--all", action="store_true", help="Run all 12 steps")
     parser.add_argument("--start", type=int, default=cfg.START_INDEX, help="Start index")
     parser.add_argument("--end", type=int, default=cfg.END_INDEX, help="End index")
+    parser.add_argument(
+        "--length",
+        type=str,
+        default=None,
+        metavar="N",
+        help="Video length preset for step 1 / 1b: 7, 10, 15, or 20 (20+). "
+        "Overrides VIDEO_LENGTH_TARGET for this run; slide count and slide narration scale; "
+        "CODE_MAX_LINES and code narration stay full.",
+    )
     parser.add_argument("--list", action="store_true", help="List all steps and exit")
 
     args = parser.parse_args()
+
+    if args.length is not None:
+        cfg.set_video_length_target(args.length)
 
     if args.list:
         print("\nAvailable pipeline steps:\n")
@@ -126,6 +138,7 @@ def main():
             print(f"  {tag:>3}. {label}")
         print(f"\nDefault range: {cfg.START_INDEX} -> {cfg.END_INDEX}")
         print(f"Ideas count:   {len(cfg.IDEAS)}")
+        print(f"Video length:  {cfg.get_video_length_target()} (~{cfg.get_target_slide_count()} slides)")
         sys.exit(0)
 
     if not args.all and not args.step and args.from_step is None:
@@ -155,7 +168,11 @@ def main():
     print(f"\n  DigiTach Pipeline")
     print(f"  Steps: {step_labels}")
     print(f"  Range: {args.start} -> {args.end}")
-    print(f"  Ideas: {len(cfg.IDEAS)}\n")
+    print(f"  Ideas: {len(cfg.IDEAS)}")
+    print(
+        f"  Length: {cfg.get_video_length_target()} (~{cfg.get_target_slide_count()} slides, "
+        f"code budget {cfg.CODE_MAX_LINES} lines)\n"
+    )
 
     total_t0 = time.time()
     for s in steps_to_run:

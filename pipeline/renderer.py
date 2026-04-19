@@ -37,8 +37,11 @@ BG_PANEL = (37, 37, 38)         # sidebar / gutter
 BG_TITLEBAR = (50, 50, 50)      # title bar
 BG_GRADIENT_TOP = (24, 24, 36)  # slide gradient top
 BG_GRADIENT_BOT = (40, 40, 60)  # slide gradient bottom
-TEXT_DEFAULT = (212, 212, 212)   # default text
+TEXT_DEFAULT = (212, 212, 212)   # default text (code editor)
 TEXT_GUTTER = (100, 100, 100)   # line numbers
+# Presentation slides (render_slide): full white for readability on dark gradient
+SLIDE_TEXT = (255, 255, 255)
+SLIDE_TEXT_MUTED = (230, 230, 235)  # slide footer / secondary (still readable)
 ACCENT = (97, 218, 251)         # cyan accent (default)
 CURSOR_COLOR = (220, 220, 220)  # blinking cursor
 BG_LINE_HIGHLIGHT = (40, 44, 52)  # current line highlight in editor
@@ -966,12 +969,12 @@ def render_slide(text: str, slide_num: int = 0,
             y += int(30 * scale)
 
         elif elem["type"] == "h2":
-            fill = (220, 220, 240) if not is_future else _dim_color((220, 220, 240))
+            fill = SLIDE_TEXT if not is_future else _dim_color(SLIDE_TEXT)
             draw.text((margin_x, y), elem["text"], fill=fill, font=h2_font)
             y += h2_size + int(16 * scale)
 
         elif elem["type"] == "h3":
-            fill = (200, 200, 220) if not is_future else _dim_color((200, 200, 220))
+            fill = SLIDE_TEXT if not is_future else _dim_color(SLIDE_TEXT)
             draw.text((margin_x, y), elem["text"], fill=fill, font=h3_font)
             y += h3_size + int(14 * scale)
 
@@ -986,17 +989,18 @@ def render_slide(text: str, slide_num: int = 0,
                 )
             draw.rectangle([margin_x - 8, y - 6, margin_x - 3, y + line_height + 8],
                            fill=bq_accent)
+            bq_text = SLIDE_TEXT if not is_future else _dim_color(SLIDE_TEXT)
             lc = _draw_rich_text(draw, elem["text"], bq_x, y,
                                  bold_font, bold_font, code_font,
-                                 bq_accent, avail_w - 28)
+                                 bq_text, avail_w - 28)
             y += line_height * max(lc, 1) + spacing + 12
 
         elif elem["type"] == "sub_bullet":
             sx = margin_x + SUB_INDENT
             dot_y = y + int(body_size * 0.35)
-            dot_fill = (120, 160, 200) if not is_future else _dim_color((120, 160, 200))
+            dot_fill = accent if not is_future else _dim_color(accent)
             draw.rectangle([sx, dot_y, sx + 6, dot_y + 6], fill=dot_fill)
-            text_fill = (180, 180, 200) if not is_future else _dim_color((180, 180, 200))
+            text_fill = SLIDE_TEXT if not is_future else _dim_color(SLIDE_TEXT)
             lc = _draw_rich_text(draw, elem["text"], sx + 18, y,
                                  body_font, bold_font, code_font,
                                  text_fill, avail_w - SUB_INDENT - 18)
@@ -1008,14 +1012,14 @@ def render_slide(text: str, slide_num: int = 0,
             draw.ellipse([margin_x, dot_y,
                           margin_x + 10, dot_y + 10],
                          fill=dot_fill)
-            text_fill = TEXT_DEFAULT if not is_future else _dim_color(TEXT_DEFAULT)
+            text_fill = SLIDE_TEXT if not is_future else _dim_color(SLIDE_TEXT)
             lc = _draw_rich_text(draw, elem["text"], margin_x + 24, y,
                                  body_font, bold_font, code_font,
                                  text_fill, avail_w - 24)
             y += line_height * max(lc, 1) + spacing
 
         else:
-            text_fill = TEXT_DEFAULT if not is_future else _dim_color(TEXT_DEFAULT)
+            text_fill = SLIDE_TEXT if not is_future else _dim_color(SLIDE_TEXT)
             lc = _draw_rich_text(draw, elem["text"], margin_x, y,
                                  body_font, bold_font, code_font,
                                  text_fill, avail_w)
@@ -1030,7 +1034,7 @@ def render_slide(text: str, slide_num: int = 0,
         cf = _font(UI_LIGHT, 18)
         cw = cf.getlength(counter)
         draw.text((WIDTH - cw - 40, HEIGHT - 24), counter,
-                  fill=(120, 120, 140), font=cf)
+                  fill=SLIDE_TEXT_MUTED, font=cf)
 
     return img
 
