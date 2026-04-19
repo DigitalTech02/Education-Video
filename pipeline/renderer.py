@@ -543,13 +543,284 @@ def _highlightable_weights(text: str) -> list[int]:
     return weights
 
 
-# ── Infographic system (PNG composite from GPT-generated SVGs) ────────────────
+# ── Infographic system (PNG composite: structured JSON → Pillow) ─────────────
 
 INFOGRAPHIC_X = 1250
 INFOGRAPHIC_W = 510
 INFOGRAPHIC_PAD = 24
 TEXT_X_WITH_INFO = 120
 TEXT_W_WITH_INFO = 1080
+
+
+def _diagram_panel_size() -> tuple[int, int]:
+    w = int(getattr(cfg, "INFOGRAPHIC_PANEL_W", INFOGRAPHIC_W))
+    h = int(getattr(cfg, "INFOGRAPHIC_PANEL_H", 860))
+    return w, h
+
+
+def render_structured_diagram(
+    diagram: dict,
+    accent: tuple,
+    theme_top: tuple,
+    theme_bot: tuple,
+) -> Image.Image:
+    """Render a structured diagram dict to a vertical panel image (for slide composite)."""
+    w, h = _diagram_panel_size()
+    img = Image.new("RGB", (w, h), theme_bot)
+    draw = ImageDraw.Draw(img)
+    for y in range(h):
+        ratio = y / max(h - 1, 1)
+        r = int(theme_top[0] + (theme_bot[0] - theme_top[0]) * ratio)
+        g = int(theme_top[1] + (theme_bot[1] - theme_top[1]) * ratio)
+        b = int(theme_top[2] + (theme_bot[2] - theme_top[2]) * ratio)
+        draw.line([(0, y), (w, y)], fill=(r, g, b))
+
+    title_font = _font(UI_BOLD, 22)
+    body_font = _font(UI_FONT, 17)
+    small_font = _font(UI_FONT, 14)
+    mono_small = _font(MONO_FONT, 14)
+
+    dtype = (diagram or {}).get("type", "").lower()
+    title = str((diagram or {}).get("title", "Diagram"))[:80]
+    tw = title_font.getlength(title)
+    draw.text(((w - tw) / 2, 16), title, fill=accent, font=title_font)
+    draw.rectangle([24, 48, w - 24, 52], fill=accent)
+
+    def _box(x0, y0, x1, y1, fill, outline, text_lines: list[str], tfont=body_font):
+        draw.rounded_rectangle([x0, y0, x1, y1], radius=10, fill=fill, outline=outline, width=2)
+        ty = y0 + 12
+        for ln in text_lines:
+            if not ln:
+                continue
+            lf = tfont
+            line = ln[:60]
+            lw = lf.getlength(line)
+            draw.text((x0 + (x1 - x0 - lw) / 2, ty), line, fill=(230, 230, 240), font=lf)
+            ty += 22
+
+    if dtype == "flowchart":
+        steps = diagram.get("steps") or []
+        if not isinstance(steps, list):
+            steps = []
+        n = min(len(steps), 6)
+        y = 64
+        box_h = max(52, (h - 120) // max(n, 1) - 18)
+        for i in range(n):
+            st = steps[i] if isinstance(steps[i], dict) else {"label": str(steps[i])}
+            label = str(st.get("label", f"Step {i+1}"))[:48]
+            sub = str(st.get("subtitle", ""))[:40]
+            lines = [label] + ([sub] if sub else [])
+            y1 = y + box_h
+            _box(28, y, w - 28, y1, (42, 46, 62), accent, lines)
+            if i < n - 1:
+                cx = w // 2
+                draw.polygon(
+                    [cx - 8, y1 + 4, cx + 8, y1 + 4, cx, y1 + 18],
+                    fill=accent,
+                )
+            y = y1 + 22
+
+    elif dtype == "comparison":
+        lt = str(diagram.get("left_title", "A"))[:24]
+        rt = str(diagram.get("right_title", "B"))[:24]
+        left_items = diagram.get("left_items") or diagram.get("left_bullets") or []
+        right_items = diagram.get("right_items") or diagram.get("right_bullets") or []
+        if not isinstance(left_items, list):
+            left_items = []
+        if not isinstance(right_items, list):
+            right_items = []
+        mid = w // 2
+        draw.line([(mid, 64), (mid, h - 28)], fill=(80, 80, 100), width=2)
+        draw.text((40, 64), lt, fill=(152, 195, 121), font=body_font)
+        draw.text((mid + 20, 64), rt, fill=(255, 107, 107), font=body_font)
+        ly, ry = 100, 100
+        for li in left_items[:6]:
+            t = f"• {str(li)[:42]}"
+            draw.text((36, ly), t, fill=(210, 210, 220), font=small_font)
+            ly += 26
+        for ri in right_items[:6]:
+            t = f"• {str(ri)[:42]}"
+            draw.text((mid + 24, ry), t, fill=(210, 210, 220), font=small_font)
+            ry += 26
+
+    elif dtype == "memory_model":
+        nodes = diagram.get("nodes") or []
+        links = diagram.get("links") or []
+        if not isinstance(nodes, list):
+            nodes = []
+        if not isinstance(links, list):
+            links = []
+        n = min(len(nodes), 5)
+        positions = []
+        col_w = (w - 80) // max(n, 1)
+        y0 = 70
+        for i in range(n):
+            nd = nodes[i] if isinstance(nodes[i], dict) else {"label": str(nodes[i])}
+            lab = str(nd.get("label", f"N{i}"))[:10]
+            sub = str(nd.get("sub", ""))[:16]
+            x0 = 40 + i * col_w
+            x1 = x0 + col_w - 16
+            y1 = y0 + 72
+            _box(x0, y0, x1, y1, (50, 55, 75), accent, [lab, sub], tfont=mono_small)
+            positions.append(((x0 + x1) / 2, y1))
+        for lk in links[:8]:
+            if not isinstance(lk, dict):
+                continue
+            try:
+                fi = int(lk.get("from", 0))
+                ti = int(lk.get("to", 0))
+            except (TypeError, ValueError):
+                continue
+            if 0 <= fi < len(positions) and 0 <= ti < len(positions):
+                x0, y0p = positions[fi]
+                x1, y1p = positions[ti]
+                draw.line([(x0, y0p + 6), (x1, y1p + 6)], fill=accent, width=2)
+                lbl = str(lk.get("label", ""))[:12]
+                if lbl:
+                    draw.text(((x0 + x1) / 2 - 20, (y0p + y1p) / 2), lbl, fill=(200, 200, 220), font=small_font)
+
+    elif dtype == "performance":
+        bars = diagram.get("bars") or []
+        if not isinstance(bars, list):
+            bars = []
+        note = str(diagram.get("note", ""))[:120]
+        m = min(len(bars), 5)
+        base_y = h - 80
+        max_bar_h = h - 160
+        gap = (w - 80) // max(m, 1)
+        for i in range(m):
+            b = bars[i] if isinstance(bars[i], dict) else {"label": str(bars[i])}
+            lab = str(b.get("label", f"B{i}"))[:12]
+            try:
+                pct = float(b.get("height_pct", 50))
+            except (TypeError, ValueError):
+                pct = 50.0
+            pct = max(5.0, min(100.0, pct))
+            bh = int(max_bar_h * pct / 100.0)
+            x0 = 40 + i * gap + 8
+            x1 = x0 + gap - 24
+            draw.rectangle([x0, base_y - bh, x1, base_y], fill=accent, outline=(20, 20, 30), width=1)
+            lw = small_font.getlength(lab)
+            draw.text((x0 + (x1 - x0 - lw) / 2, base_y + 6), lab, fill=(200, 200, 220), font=small_font)
+            cap = str(b.get("caption", ""))[:16]
+            if cap:
+                cw = mono_small.getlength(cap)
+                draw.text((x0 + (x1 - x0 - cw) / 2, base_y - bh - 22), cap, fill=(180, 220, 180), font=mono_small)
+        if note:
+            _draw_wrapped(draw, note, 24, h - 36, small_font, (160, 160, 180), w - 48)
+
+    else:
+        msg = "Diagram type not recognized; using summary panel."
+        _draw_wrapped(draw, msg, 32, 80, body_font, (200, 200, 220), w - 64)
+        summary = str(diagram.get("summary", ""))[:400]
+        if summary:
+            _draw_wrapped(draw, summary, 32, 120, small_font, (180, 180, 200), w - 64)
+
+    return img
+
+
+def render_structured_diagram_to_png(
+    diagram: dict, png_path: str, video_idx: int, slide_num: int,
+) -> bool:
+    """Render structured diagram JSON to PNG for slide compositing."""
+    try:
+        theme = _get_theme(video_idx)
+        accent = _get_accent(slide_num)
+        img = render_structured_diagram(
+            diagram, accent, theme["top"], theme["bot"],
+        )
+        img.save(png_path, format="PNG")
+        return True
+    except Exception:
+        return False
+
+
+def render_recap_card(topic: str, bullets: list[str], video_idx: int) -> Image.Image:
+    """Full-frame recap card with topic and takeaway bullets."""
+    theme = _get_theme(video_idx)
+    accent = _get_accent(video_idx)
+    img = _gradient_bg_fast(top=theme["top"], bot=theme["bot"])
+    draw = ImageDraw.Draw(img)
+    draw.rectangle([0, 0, WIDTH, 6], fill=accent)
+
+    title_f = _font(UI_BOLD, 52)
+    head = "Quick recap"
+    hw = title_f.getlength(head)
+    draw.text(((WIDTH - hw) / 2, 100), head, fill=accent, font=title_f)
+
+    sub_f = _font(UI_FONT, 28)
+    topic_clean = (topic or "")[:90]
+    tw = sub_f.getlength(topic_clean)
+    draw.text(((WIDTH - tw) / 2, 175), topic_clean, fill=(220, 220, 235), font=sub_f)
+
+    body_f = _font(UI_FONT, 32)
+    y = 280
+    for i, b in enumerate((bullets or [])[:5]):
+        line = f"{i+1}. {(b or '')[:100]}"
+        _draw_wrapped(draw, line, 200, y, body_f, (230, 230, 240), WIDTH - 400)
+        y += 90
+
+    return img
+
+
+def generate_recap_video(
+    output_path: str, topic: str, bullets: list[str],
+    video_idx: int, duration_sec: int,
+) -> int:
+    """Silent recap segment with fade in/out."""
+    card = render_recap_card(topic, bullets, video_idx)
+    writer = VideoWriter(output_path)
+    black = Image.new("RGB", (WIDTH, HEIGHT), (0, 0, 0))
+    fade = FPS // 2
+    for f in range(fade):
+        writer.write_frame(_fade(black, card, (f + 1) / fade))
+    hold = max(1, duration_sec) * FPS - 2 * fade
+    writer.write_frames(card, hold)
+    for f in range(fade):
+        writer.write_frame(_fade(card, black, (f + 1) / fade))
+    writer.close()
+    return duration_sec
+
+
+def generate_outro_with_narration(
+    output_path: str,
+    headline: str,
+    sublines: list[str],
+    video_idx: int,
+    duration_sec: int,
+    audio_path: Optional[str] = None,
+) -> int:
+    """Outro card with optional narration muxed via VideoWriter."""
+    theme = _get_theme(video_idx)
+    accent = _get_accent(video_idx + 3)
+    img = _gradient_bg_fast(top=theme["top"], bot=theme["bot"])
+    draw = ImageDraw.Draw(img)
+    draw.rectangle([0, 0, WIDTH, 6], fill=accent)
+    draw.rectangle([0, HEIGHT - 6, WIDTH, HEIGHT], fill=accent)
+
+    hf = _font(UI_BOLD, 48)
+    hw = hf.getlength(headline[:80])
+    draw.text(((WIDTH - hw) / 2, HEIGHT // 2 - 120), headline[:80], fill=(255, 255, 255), font=hf)
+
+    sf = _font(UI_FONT, 28)
+    y = HEIGHT // 2 - 20
+    for line in (sublines or [])[:4]:
+        t = line[:100]
+        sw = sf.getlength(t)
+        draw.text(((WIDTH - sw) / 2, y), t, fill=accent, font=sf)
+        y += 44
+
+    writer = VideoWriter(output_path, audio_path=audio_path)
+    black = Image.new("RGB", (WIDTH, HEIGHT), (0, 0, 0))
+    fade = FPS // 2
+    for f in range(fade):
+        writer.write_frame(_fade(black, img, (f + 1) / fade))
+    hold = max(1, duration_sec) * FPS - 2 * fade
+    writer.write_frames(img, max(hold, FPS))
+    for f in range(fade):
+        writer.write_frame(_fade(img, black, (f + 1) / fade))
+    writer.close()
+    return duration_sec
 
 
 def _load_infographic_png(video_idx: int, slide_num: int) -> Optional[Image.Image]:

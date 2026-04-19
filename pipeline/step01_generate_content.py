@@ -2,35 +2,121 @@
 Step 1 – Generate content via OpenAI.
 
 For each idea, this step produces:
+  - lesson_outline_{idx}.json     (learning objectives, slide plan, recap bullets)
   - js_function_{idx}.txt          (raw code from GPT)
-  - js_explanation_{idx}.txt       (raw explanation from GPT)
-  - cleaned_js_function_{idx}.txt  (code with markdown fences stripped)
+  - js_explanation_{idx}.txt       (raw slide deck from GPT)
+  - cleaned_js_function_{idx}.txt
   - cleaned_js_explanation_{idx}.txt
-  - presentation_{idx}.md          (Marp slide deck)
-  - presentation_{idx}.pdf         (rendered by Marp CLI)
-  - code_animation_{idx}.html      (typing-animation HTML page)
-  - expected_output_{idx}.txt      (simulated console output for code demo)
-  - thumbnail_hook_{idx}.txt       (3-word thumbnail hook for step 5)
+  - presentation_{idx}.md / .pdf
+  - code_animation_{idx}.html
+  - expected_output_{idx}.txt
+  - thumbnail_hook_{idx}.txt
 """
 
+import json
 import os
+import re
 from openai import OpenAI
 
 import config as cfg
 from pipeline.utils import strip_first_last_lines, escape_js_string, marp_md_to_pdf
 
+EDUCATOR_SYSTEM = (
+    "You are an expert Python educator and curriculum designer for YouTube. "
+    "You create tight, non-repetitive lesson arcs: each segment adds new information — teaching-first, "
+    "not storytelling padding. "
+    "You optimize for interviews: tradeoffs, complexity, pitfalls, and how to explain ideas aloud. "
+    "Always output exactly what the user asked for — no preamble or meta commentary."
+)
 
-def _ask_gpt(client: OpenAI, prompt: str) -> str:
+
+def _extract_json_object(text: str) -> dict:
+    """Parse JSON from model output (handles optional markdown fences)."""
+    t = text.strip()
+    if t.startswith("```"):
+        t = re.sub(r"^```(?:json)?\s*", "", t)
+        t = re.sub(r"\s*```\s*$", "", t)
+    return json.loads(t)
+
+
+def _chat(client: OpenAI, model: str, user: str, system: str = EDUCATOR_SYSTEM) -> str:
     resp = client.chat.completions.create(
-        model=cfg.OPENAI_MODEL,
-        messages=[{"role": "user", "content": prompt}],
+        model=model,
+        messages=[
+            {"role": "system", "content": system},
+            {"role": "user", "content": user},
+        ],
     )
     return resp.choices[0].message.content
 
 
-def _style_variant(idx: int) -> str:
-    variants = cfg.CONTENT_STYLE_VARIANTS
-    return variants[idx % len(variants)]
+def _chat_json(client: OpenAI, model: str, user: str, system: str = EDUCATOR_SYSTEM) -> dict:
+    resp = client.chat.completions.create(
+        model=model,
+        messages=[
+            {"role": "system", "content": system},
+            {"role": "user", "content": user},
+        ],
+        response_format={"type": "json_object"},
+    )
+    return _extract_json_object(resp.choices[0].message.content)
+
+
+def _channel_teaching_strategy() -> str:
+    """Single strategy for all videos (see config.CHANNEL_TEACHING_STRATEGY)."""
+    s = (getattr(cfg, "CHANNEL_TEACHING_STRATEGY", "") or "").strip()
+    if s:
+        return s
+    return (
+        "Teach clearly for beginners and interview prep: motivation, mental model, "
+        "concrete example, contrast naive vs correct, pitfalls, and a short spoken explanation."
+    )
+
+
+_SLIDE_ROLE_SEQUENCE = [
+    "HOOK",
+    "WHY_IT_MATTERS",
+    "CORE_CONCEPT",
+    "VISUAL_ANALOGY",
+    "CODE_WALKTHROUGH",
+    "INTERVIEW_CORNER",
+    "INTERVIEW_FOLLOWUP",
+    "COMMON_PITFALL",
+    "PERFORMANCE_COMPLEXITY",
+    "CHALLENGE",
+    "RECAP",
+]
+
+
+def _build_lesson_outline(
+    client: OpenAI, idea: str, teaching_strategy: str, n_slides: int
+) -> dict:
+    model = getattr(cfg, "OPENAI_LESSON_MODEL", cfg.OPENAI_MODEL)
+    roles = _SLIDE_ROLE_SEQUENCE[: max(1, n_slides)]
+    roles_lines = "\n".join(f"  {i+1}. {r}" for i, r in enumerate(roles))
+    user = f"""Topic for a {cfg.LANGUAGE} YouTube tutorial: {idea}
+
+Channel teaching strategy (follow for examples, tone, and level of detail):
+{teaching_strategy}
+
+Return a single JSON object with these keys:
+- "learning_objectives": array of 2-4 strings (what the viewer will know after watching)
+- "slide_plan": array of exactly {n_slides} objects. For each index i (0-based), slide_plan[i]."role" MUST exactly match the i-th role in this numbered list:
+{roles_lines}
+  Each object also has:
+    "focus": one sentence — what this slide covers ONLY (no overlap with others)
+    "avoid_repeating": one sentence — what was already covered; never restate it here
+- "code_strategy": 2-4 sentences: naive/wrong vs clean/right, what to print, interview talking points
+- "interview_angles": array of 3-5 strings (angles, follow-ups, or signals interviewers watch for)
+- "recap_takeaways": exactly 3 short strings (5-12 words each) for an on-screen recap card
+
+Rules:
+- slide_plan length must be exactly {n_slides}; each slide_plan[i].role must equal the i-th role from the numbered list above.
+- INTERVIEW_CORNER vs INTERVIEW_FOLLOWUP must differ: corner = how to frame the answer; follow-up = likely next question + hint.
+- RECAP slide plan is synthesis only; no new topics.
+- No duplicate "focus" ideas across slides.
+"""
+    return _chat_json(client, model, user)
 
 
 def _build_html(code_file: str, html_file: str):
@@ -42,7 +128,6 @@ def _build_html(code_file: str, html_file: str):
         f'"{escape_js_string(line)}"' for line in content.splitlines()
     )
 
-    # {code_lines} is replaced; all other braces are doubled to survive .format()
     html = """<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -156,6 +241,8 @@ def run(start: int = None, end: int = None, ideas: list[str] = None):
     os.makedirs(out, exist_ok=True)
 
     client = OpenAI(api_key=cfg.OPENAI_API_KEY)
+    n_slides = getattr(cfg, "TARGET_SLIDE_COUNT", 10)
+    max_lines = getattr(cfg, "CODE_MAX_LINES", 45)
 
     for offset, idea in enumerate(ideas):
         idx = start + offset
@@ -164,44 +251,68 @@ def run(start: int = None, end: int = None, ideas: list[str] = None):
 
         print(f"\n[Step 1] {idx}/{end}: {idea[:60]}...")
 
-        style = _style_variant(idx)
+        teaching_strategy = _channel_teaching_strategy()
 
-        code_prompt = (
-            f"Create a {cfg.LANGUAGE} concept or function for: {idea}\n\n"
-            f"Creative angle: {style}\n\n"
-            f"Requirements:\n"
-            f"- Keep the code under 30 lines (concise for a video demo)\n"
-            f"- Include a brief real-world mini-scenario as a comment at the top\n"
-            f"- Show a common mistake or gotcha in a comment (e.g. '# Wrong way:' "
-            f"followed by '# Right way:')\n"
-            f"- End with a clear example usage that prints output\n"
-            f"- Use descriptive variable names, not x/y/z\n"
-            f"- Output ONLY the code, no explanations outside code comments"
-        )
-        expl_prompt = (
-            f"Create a Marp-framework slide deck for a YouTube tutorial on: {idea}\n\n"
-            f"Creative angle: {style}\n\n"
-            f"Structure each slide with --- separators. Follow this arc:\n"
-            f"1. HOOK slide: Start with a surprising fact, question, or relatable problem\n"
-            f"2. PROBLEM slide: Show why this matters with a real scenario\n"
-            f"3. CONCEPT slides (2-3): Explain with an analogy or visual description, "
-            f"use bullet points and inline `code`\n"
-            f"4. CODE DEMO slide: Show the key code with ```python fenced blocks\n"
-            f"5. GOTCHA slide: One common mistake and how to avoid it\n"
-            f"6. TAKEAWAY slide: 3 bullet summary + a mini-challenge for the viewer\n\n"
-            f"Rules:\n"
-            f"- Do NOT use filler like 'In this presentation we will...'\n"
-            f"- Do NOT include a Questions slide\n"
-            f"- Each slide should have 4-8 lines of content\n"
-            f"- Use ## for slide titles, - for bullets, `code` for inline code\n"
-            f"- Before every slide include ---\n"
-            f"- Include a 'Did You Know?' or 'Interview Tip' callout on one slide "
-            f"(prefix with '> ' blockquote)\n"
-            f"- Output ONLY the slide deck markdown, nothing else"
-        )
+        outline = _build_lesson_outline(client, idea, teaching_strategy, n_slides)
+        outline_path = os.path.join(out, f"lesson_outline_{idx}.json")
+        with open(outline_path, "w", encoding="utf-8") as f:
+            json.dump(outline, f, indent=2)
+        print(f"  Saved lesson outline ({n_slides} planned slides)")
 
-        raw_code = _ask_gpt(client, code_prompt)
-        raw_expl = _ask_gpt(client, expl_prompt)
+        outline_blob = json.dumps(outline, indent=2)
+
+        code_prompt = f"""Write a single {cfg.LANGUAGE} file for this YouTube tutorial.
+
+Topic: {idea}
+Channel teaching strategy:
+{teaching_strategy}
+
+Lesson outline (follow code_strategy; align names and behavior with the lesson):
+{outline_blob}
+
+Requirements:
+- Maximum {max_lines} lines total (including comments and blank lines).
+- Start with a brief real-world mini-scenario in a comment.
+- Include TWO implementations in one file:
+  (1) A naive or incorrect function named with suffix `_naive` or `_wrong` (must be wrong or misleading in a realistic way).
+  (2) A clean, correct function (no suffix like _wrong) that fixes the issue.
+- Add comments with '# Time:' and '# Space:' Big-O for the clean solution for typical inputs.
+- Add a '# Try it yourself:' comment with a concrete mini-challenge.
+- Use descriptive variable names; valid Python with correct indentation throughout.
+- End by printing a clear demo using the CORRECT function (output suitable for a terminal).
+- Output ONLY the code — no markdown fences, no explanation outside comments.
+"""
+
+        expl_prompt = f"""Create a Marp-style slide deck (markdown) for a YouTube tutorial.
+
+Topic: {idea}
+Channel teaching strategy:
+{teaching_strategy}
+
+Authoritative lesson outline — each slide must map to slide_plan[i] in order (exactly {n_slides} slides). Do not repeat ideas listed under avoid_repeating; each slide adds new information.
+{outline_blob}
+
+Structure:
+- Separate EVERY slide with a line containing only --- (Marp slide breaks).
+- Use ## for slide titles (one clear title per slide).
+- 5-12 lines of content per slide (bullets, sub-bullets with two spaces before '- ', inline `code`).
+- Include ```python fenced blocks ONLY on the CODE_WALKTHROUGH slide (and keep code consistent with the lesson; concise excerpts, not the entire long file unless necessary).
+- Two distinct interview-focused slides (INTERVIEW_CORNER and INTERVIEW_FOLLOWUP): use '> ' blockquotes for interview tips, include at least one "Follow-up:" sub-bullet on the second interview slide.
+- PERFORMANCE_COMPLEXITY slide: state Big-O plainly and when it matters.
+- CHALLENGE slide: give a specific homework-style task.
+- RECAP slide: exactly the three recap_takeaways from the outline as bullets, plus one short closing line — no new topics.
+
+Rules:
+- No filler like "In this video we will..."
+- No "Questions?" slide.
+- First slide: the ## title must state the full instructional subject (area + specific concept +
+  Python when relevant), e.g. "Sorting algorithms — Merge sort in Python"; put any hook or curiosity
+  in the body, not instead of the subject line.
+- Output ONLY the slide markdown — no JSON, no preamble.
+"""
+
+        raw_code = _chat(client, cfg.OPENAI_MODEL, code_prompt)
+        raw_expl = _chat(client, cfg.OPENAI_MODEL, expl_prompt)
 
         raw_code_file = os.path.join(out, f"js_function_{idx}.txt")
         raw_expl_file = os.path.join(out, f"js_explanation_{idx}.txt")
@@ -223,25 +334,22 @@ def run(start: int = None, end: int = None, ideas: list[str] = None):
 
         _build_html(clean_code_file, html_file)
 
-        # Generate expected output for the code demo (used by code editor renderer)
         output_prompt = (
             f"Given this {cfg.LANGUAGE} code:\n```\n{raw_code}\n```\n\n"
             f"Show ONLY the expected console output when this code runs. "
-            f"No explanations, just the raw output lines. Keep it under 5 lines."
+            f"No explanations, just the raw output lines. Keep it under 8 lines."
         )
-        expected_output = _ask_gpt(client, output_prompt)
+        expected_output = _chat(client, cfg.OPENAI_MODEL, output_prompt)
         output_file = os.path.join(out, f"expected_output_{idx}.txt")
         with open(output_file, "w", encoding="utf-8") as f:
             f.write(expected_output.strip() + "\n")
 
-        # Generate thumbnail hook (3-word max punchy text)
         hook_prompt = (
             f"Generate a 2-4 word punchy thumbnail hook for a YouTube video about: {idea}\n"
-            f"Make it provocative or curiosity-driven. Examples: 'STOP Using Lists!', "
-            f"'10x Faster Code', 'Python Hidden Trick'\n"
+            f"Make it provocative or curiosity-driven.\n"
             f"Output ONLY the hook text in ALL CAPS, nothing else."
         )
-        hook = _ask_gpt(client, hook_prompt)
+        hook = _chat(client, cfg.OPENAI_MODEL, hook_prompt)
         hook_file = os.path.join(out, f"thumbnail_hook_{idx}.txt")
         with open(hook_file, "w", encoding="utf-8") as f:
             f.write(hook.strip() + "\n")

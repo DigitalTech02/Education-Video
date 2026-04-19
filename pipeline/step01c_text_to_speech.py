@@ -15,6 +15,7 @@ Output:
   - slide_narration_{idx}_page{N}.mp3  (one per slide)
   - slide_timing_{idx}_page{N}.json    (element word-position map)
   - code_narration_{idx}.mp3
+  - outro_narration_{idx}.mp3
 """
 
 import json
@@ -289,6 +290,20 @@ def run(start: int = None, end: int = None):
                 size_kb = os.path.getsize(code_mp3) / 1024
                 extra = f" [{nchunks} TTS segments]" if nchunks > 1 else ""
                 print(f"  code_narration_{idx}.mp3 ({size_kb:.0f} KB){extra}")
+
+        outro_txt = os.path.join(content_dir, f"outro_narration_{idx}.txt")
+        outro_mp3 = os.path.join(content_dir, f"outro_narration_{idx}.mp3")
+        if os.path.exists(outro_txt):
+            with open(outro_txt, "r", encoding="utf-8") as f:
+                text = f.read().strip()
+            if text:
+                clean_text, pauses = _strip_pause_markers(text)
+                nchunks = synthesize_to_mp3(client, clean_text, outro_mp3)
+                if pauses:
+                    _insert_pauses(outro_mp3, len(pauses))
+                size_kb = os.path.getsize(outro_mp3) / 1024
+                extra = f" [{nchunks} TTS segments]" if nchunks > 1 else ""
+                print(f"  outro_narration_{idx}.mp3 ({size_kb:.0f} KB){extra}")
 
     print("\n[Step 1c] Complete.")
 

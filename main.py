@@ -6,7 +6,7 @@ Automates the full workflow from idea -> YouTube upload:
 
   Step 1:  Generate code, explanations, presentations, and HTML animations (OpenAI)
   Step 1b: Generate narration scripts for slides and code (OpenAI)
-  Step 1c: Convert narration scripts to audio (Google Cloud TTS)
+  Step 1c: Convert narration scripts to audio (OpenAI TTS)
   Step 2:  Screen-record HTML typing animations -> MP4
   Step 3:  Convert presentation PDFs -> MP4 (synced to narration audio if available)
   Step 3b: Mix narration audio into slide and code videos

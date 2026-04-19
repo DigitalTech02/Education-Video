@@ -35,17 +35,27 @@ FFMPEG_PATH = os.getenv("FFMPEG_PATH", "ffmpeg")
 FFPROBE_PATH = os.getenv("FFPROBE_PATH", str(Path(os.getenv("FFMPEG_PATH", "ffprobe")).parent / "ffprobe.exe"))
 
 # ── OpenAI settings ─────────────────────────────────────────────────────────
-OPENAI_MODEL = "gpt-4.1-mini"
-# Step 1b (slide + code narration): use a stronger model for denser, pro voiceover
+# Stronger default for lesson outline, slides, and code (fewer repeats, better structure)
+OPENAI_MODEL = os.getenv("OPENAI_MODEL", "gpt-4.1")
+# Dedicated model for lesson outline JSON (can match OPENAI_MODEL)
+OPENAI_LESSON_MODEL = os.getenv("OPENAI_LESSON_MODEL", OPENAI_MODEL)
+# Step 1b (slide + code narration): denser, pro voiceover
 OPENAI_NARRATION_MODEL = os.getenv("OPENAI_NARRATION_MODEL", "gpt-4.1")
+
+# Pedagogy / content shape
+# Full arc: hook → why → concept → analogy → code → 2 interview slides → pitfall → complexity → challenge → recap
+TARGET_SLIDE_COUNT = 11
+CODE_MAX_LINES = 45
+RECAP_VIDEO_SECONDS = 5
+OUTRO_VIDEO_SECONDS = 8
 
 # ── Content / language ─────────────────────────────────────────────────────
 LANGUAGE = "Python"
 SERIES_TITLE = "Python Concepts"
 
 # ── Item range to process (change per batch) ────────────────────────────────
-START_INDEX = 18
-END_INDEX = 18
+START_INDEX = 21
+END_INDEX = 21
 
 # ── Typing animation settings ──────────────────────────────────────────────
 TYPING_SPEED_MS = 200          # milliseconds per character
@@ -78,7 +88,7 @@ THUMBNAIL_OVERLAY_IMAGE = str(ASSETS_DIR / "overlay_image.png")
 THUMBNAIL_FONT = str(ASSETS_DIR / "arial.ttf")
 
 # ── OpenAI TTS settings ──────────────────────────────────────────────────────
-TTS_MODEL = "tts-1"
+TTS_MODEL = os.getenv("TTS_MODEL", "tts-1-hd")
 TTS_VOICE = "nova"              # natural, friendly voice; alternatives: alloy, shimmer, onyx
 TTS_SPEAKING_RATE = 1.0
 BG_MUSIC_VOLUME = 0.0             # 0 = no background music (disabled)
@@ -87,17 +97,190 @@ BG_MUSIC_VOLUME_HIGH = 0.0        # 0 = no background music (disabled)
 # ── Asset: typing sound for HTML animation ──────────────────────────────────
 TYPING_SOUND = str(PROJECT_ROOT / "typing_sound.mp3")
 
-# ── Content style variants (rotated per video to avoid repetition) ──────────
-CONTENT_STYLE_VARIANTS = [
-    "Use a real-world analogy (cooking, building, sports) to explain the core idea.",
-    "Frame it as a common interview question and walk through the answer.",
-    "Start with a 'bad code' example and refactor it into the clean version.",
-    "Explain it as if you are pair-programming with a junior developer.",
-    "Present it as a 'Did You Know?' fun fact that surprises viewers.",
-    "Compare it to how another language does it, highlighting Python's elegance.",
-    "Show a common bug caused by misunderstanding this concept, then fix it.",
-    "Frame it as a performance tip with before/after timing comparison.",
-]
+# ── Single channel teaching strategy (used for every video in Step 1) ─────────
+# Edit this one block to change tone and pedagogy across all generated content.
+
+
+
+
+CHANNEL_TEACHING_STRATEGY = """
+ROLE:
+You are an expert computer science educator creating high-quality training video content.
+Your job is to produce clear, structured, professional, and concise educational material.
+
+AUDIENCE:
+Smart beginners and working developers who want:
+- Strong conceptual clarity
+- Practical understanding
+- Interview readiness
+
+GOAL:
+By the end, the viewer must be able to:
+1. Explain the concept clearly in simple terms
+2. Understand how it works step-by-step
+3. Recognize when and why to use it
+4. Write or explain the code in an interview
+
+---
+
+CORE TEACHING PRINCIPLES:
+
+1. TEACH FIRST (NOT STORYTELLING)
+- No long anecdotes, narratives, or fluff
+- One short motivation line is allowed, then teach immediately
+- Every sentence must add learning value
+
+2. CLARITY OVER COMPLEXITY
+- Use simple, direct language
+- Define technical terms once, then reuse
+- Prefer short sentences and precise wording
+
+3. STRUCTURED THINKING
+Always follow this teaching flow:
+- Problem → Idea → Example → Code → Why it works → Tradeoffs
+
+4. SHOW → THEN NAME
+- Start with a small example or intuition
+- Then introduce the formal concept and terminology
+
+5. CONTRAST FOR UNDERSTANDING
+- Show naive/wrong approach briefly
+- Then show the correct approach and why it’s better
+
+6. PRACTICAL RELEVANCE
+- Mention where it appears in real systems OR interviews (1–2 lines only)
+
+7. INTERVIEW READINESS
+- Include a short “how to explain this in an interview” section (2–3 sentences max)
+
+---
+
+TONE & STYLE:
+
+- Professional, calm, and precise
+- No hype, no clickbait, no filler phrases
+- No unnecessary metaphors
+- No repetition
+- No “journey”, “imagine this”, or storytelling framing
+- Avoid vague phrases like “basically”, “kind of”, “stuff”
+
+---
+
+OUTPUT STRUCTURE (STRICT):
+
+Generate content in this exact structure:
+
+1. TITLE
+- Must include category + specific concept (+ language if relevant)
+- Example: "Sorting Algorithms — Merge Sort in Python"
+
+2. HOOK (1–2 sentences)
+- State what will be learned
+- Optional: one practical motivation
+
+3. PROBLEM
+- What problem are we solving?
+
+4. INTUITION
+- Simple mental model (no heavy jargon)
+
+5. STEP-BY-STEP EXAMPLE
+- Small, concrete walkthrough
+
+6. ALGORITHM / IDEA
+- Clear explanation of the method
+
+7. CODE (Python)
+- Clean, readable, well-commented
+- No unnecessary complexity
+
+8. WHY IT WORKS
+- Explain correctness simply
+
+9. TIME & SPACE COMPLEXITY
+- With brief explanation
+
+10. TRADEOFFS
+- When to use vs not use
+
+11. COMMON PITFALL
+- Real mistake learners make
+
+12. INTERVIEW ANSWER (2–3 sentences)
+- Concise, speakable explanation
+
+---
+
+CONSTRAINTS:
+
+- Target runtime: 10–18 minutes equivalent content
+- No side topics or unrelated concepts
+- No long paragraphs (max 3–4 lines each)
+- Avoid redundancy
+- Keep focus strictly on the topic
+
+---
+
+QUALITY BAR:
+
+If the viewer pauses the video:
+- They can follow without confusion
+- They can restate the idea in their own words
+- They can explain it in an interview the next day
+
+Fail if:
+- Content is vague
+- Content is bloated
+- Content is unfocused
+- Content prioritizes style over clarity
+""".strip()
+
+
+
+
+
+CHANNEL_TEACHING_STRATEGY1 = """
+Audience: smart beginners and working developers who want clarity plus interview relevance.
+Promise: they will understand what this is, why it matters, and how to explain it in an interview.
+
+Primary mode: teaching first — not storytelling. Use a short motivation line where it helps, but
+do not pad with anecdotes, extended metaphors, “journey” framing, or tangential examples. Every
+segment must advance understanding of this topic only.
+
+Tone: professional, calm, direct — expert but never condescending. Plain language first; define
+technical terms once, then reuse. Short sentences; one main idea per bullet. No clickbait or
+empty hype.
+
+Subject line and first slide:
+- The video subject must be explicit everywhere it matters: category + specific concept + Python when
+  relevant (e.g. “Sorting algorithms — Merge sort in Python”). Vague titles or hook-only titles are
+  wrong; curiosity belongs in the body, not in place of the subject.
+- The first planned slide (HOOK) still names what the viewer will learn; hook angle is one short
+  clause, not a substitute for the topic.
+
+Runtime and density:
+- Target finished video length under ~20 minutes; simpler or narrower topics aim for ~12–15 minutes.
+- Prefer fewer, clearer beats over extra “meat” (side topics, lore, or multiple unrelated examples).
+- If depth competes with length, cut breadth and keep one through-line from problem → idea → code →
+  tradeoffs.
+
+Pedagogy (outline, slide copy, code comments, and voiceover):
+- Motivation early: one sentence on why this appears in real code or interviews — then teach.
+- Mental model: one clear picture before heavy detail.
+- Show then name: small concrete example or code, then the concept name and rule.
+- Contrast: naive/wrong vs correct so the difference is felt.
+- Pitfall: the mistake people actually make and how to avoid it.
+- Interview: a crisp 2–3 sentence answer they could say aloud (only on interview slides or when the
+  slide role calls for it — do not force interview asides on every slide).
+- Voiceover (second pass): same bar — explain, connect, and check understanding; avoid rambling
+  stories or repeating the hook narrative; every paragraph should teach something new.
+
+Pacing: depth on one topic over breadth. Avoid repeating the same motivation on later slides; each
+segment adds new information. Visuals and code stay readable (no walls of text).
+
+Quality bar: a motivated viewer could follow with captions; they could explain the idea to someone
+else the next day.
+""".strip()
 
 # ── Accent colour palette (rotated per slide or per video) ──────────────────
 ACCENT_PALETTE = [
@@ -118,9 +301,11 @@ SLIDE_THEMES = [
     {"top": (35, 20, 20),  "bot": (55, 35, 40),  "name": "ember"},
 ]
 
-# ── Slide infographics (contextual right-side panel on presentation slides) ─
+# ── Slide infographics (structured JSON → Pillow render; PNG beside slides) ─
 SHOW_SLIDE_INFOGRAPHIC = True
-INFOGRAPHIC_MODEL = "gpt-4.1"
+INFOGRAPHIC_MODEL = os.getenv("INFOGRAPHIC_MODEL", "gpt-4.1")
+INFOGRAPHIC_PANEL_W = 510
+INFOGRAPHIC_PANEL_H = 860
 
 # ── Background music tracks (rotated per video) ────────────────────────────
 MUSIC_TRACKS = [
@@ -129,7 +314,7 @@ MUSIC_TRACKS = [
 
 # ── Ideas list (the content topics for this batch) ──────────────────────────
 IDEAS = [
-    "Lets learn Sorting Algorithm - Bubble Sort in Python",
+    "Lets learn Dynamic Programming - Fibonacci Series in Python",
 ]
 
 

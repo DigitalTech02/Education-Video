@@ -1,17 +1,19 @@
 """
 Step 7 – Stitch all video segments into final videos.
 
-Segment order (designed for retention):
-  1. Presentation slides (concept explanation with narration — starts immediately)
-  2. Transition card (bridge to code demo)
-  3. Code animation (typing demo with narration)
-  4. Outro (3s subscribe CTA)
+Segment order:
+  1. Presentation slides (with narration)
+  2. Transition card (bridge to code)
+  3. Code animation (with narration)
+  4. Recap card (key takeaways)
+  5. Outro (CTA + narrated wrap-up when audio exists)
 
 All segments are re-encoded to a common resolution/fps before concatenation.
 """
 
 import os
 import subprocess
+
 import config as cfg
 from pipeline.utils import reencode_video
 
@@ -30,7 +32,8 @@ def run(start: int = None, end: int = None):
             os.path.join(str(cfg.PDF_VIDEO_DIR), f"presentation_{idx}.mp4"),
             os.path.join(vid_dir, f"transition_{idx}.mp4"),
             os.path.join(str(cfg.HTML_VIDEO_DIR), f"code_animation_{idx}_output.mp4"),
-            os.path.join(vid_dir, "outro.mp4"),
+            os.path.join(vid_dir, f"recap_{idx}.mp4"),
+            os.path.join(vid_dir, f"outro_{idx}.mp4"),
         ]
 
         missing = [s for s in segments if not os.path.exists(s)]

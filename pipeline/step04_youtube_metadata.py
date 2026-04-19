@@ -6,6 +6,7 @@ For each idea, creates:
   - extracted_titles.txt           (one title per line, for thumbnail generation)
 """
 
+import json
 import os
 from openai import OpenAI
 
@@ -18,6 +19,27 @@ def _ask_gpt(client: OpenAI, prompt: str) -> str:
         messages=[{"role": "user", "content": prompt}],
     )
     return resp.choices[0].message.content.strip()
+
+
+def _lesson_context_snippet(idx: int) -> str:
+    """Optional JSON slice from Step 1 outline for a richer, accurate description."""
+    path = os.path.join(str(cfg.CONTENT_DIR), f"lesson_outline_{idx}.json")
+    if not os.path.exists(path):
+        return ""
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+    except (json.JSONDecodeError, OSError):
+        return ""
+    subset = {}
+    for key in ("learning_objectives", "recap_takeaways", "interview_angles", "slide_plan"):
+        if key in data:
+            subset[key] = data[key]
+    if not subset:
+        return ""
+    return "\nUse this lesson context for accuracy (do not invent topics not listed here):\n" + json.dumps(
+        subset, indent=2
+    )[:6000]
 
 
 def run(start: int = None, end: int = None, ideas: list[str] = None):
@@ -54,19 +76,43 @@ def run(start: int = None, end: int = None, ideas: list[str] = None):
             f"- Output ONLY the title text, nothing else"
         )
 
+        lesson_ctx = _lesson_context_snippet(idx)
+
         desc_prompt = (
-            f"Generate a YouTube video description for a {cfg.LANGUAGE} tutorial about: {idea}\n\n"
-            f"Structure:\n"
-            f"1. Hook line (1 sentence that makes viewers want to watch)\n"
-            f"2. Brief summary (2-3 sentences about what they will learn)\n"
-            f"3. Key takeaways as bullet points (3-5 items with checkmark emoji)\n"
-            f"4. Call to action: 'Like, Subscribe, and hit the bell!'\n"
-            f"5. Hashtags at the very end (5-8 relevant hashtags)\n\n"
+            f"Write a LONG, detailed YouTube video description for a {cfg.LANGUAGE} programming "
+            f"tutorial video about: {idea}\n"
+            f"{lesson_ctx}\n\n"
+            f"Structure (use clear section headers in ALL CAPS or Title Case on their own line, "
+            f"e.g. WHAT YOU WILL LEARN):\n\n"
+            f"1. HOOK — 2-4 short lines: grab attention, state the problem or payoff.\n"
+            f"2. ABOUT THIS VIDEO — 4-6 sentences: what we cover, how the lesson flows, "
+            f"why it is useful for real projects and coding interviews.\n"
+            f"3. WHAT YOU WILL LEARN — numbered list with 8-12 specific, concrete items "
+            f"(skills, patterns, vocabulary, pitfalls). Each line should be scannable.\n"
+            f"4. WHO THIS IS FOR — 2-3 sentences (beginners brushing up, self-taught devs, "
+            f"interview prep, etc.).\n"
+            f"5. KEY TAKEAWAYS — bullet lines starting with a checkmark emoji (✅), 5-8 bullets.\n"
+            f"6. TOPICS & KEYWORDS — one line or short paragraph of comma-separated keywords "
+            f"for search (not hashtags yet).\n"
+            f"7. CALL TO ACTION — Like, Subscribe, notification bell, and invite a comment "
+            f"(specific question related to the topic).\n"
+            f"8. HASHTAGS — final section titled exactly: Hashtags\n"
+            f"   On the next lines, output ONE LINE with many hashtags (single spaced): "
+            f"include at least 35 hashtags, aim for 45-55 if you stay under the character limit. "
+            f"Mix high-traffic tags (#python #coding #programming #learntocode #developer #tech "
+            f"#softwareengineer #codinglife #computerscience) with topic-specific tags, "
+            f"{cfg.LANGUAGE.lower()} ecosystem tags, tutorial/learning tags, and interview/career "
+            f"tags (#codinginterview #interviewprep #pythondeveloper). "
+            f"No spaces inside a tag; use #CamelCase or single words. "
+            f"Do not repeat the exact same hashtag twice.\n\n"
             f"Rules:\n"
-            f"- Do NOT include video chapters or timestamps\n"
-            f"- Keep under 3000 characters\n"
-            f"- Plain text only, no markdown\n"
-            f"- Output ONLY the description text"
+            f"- No video chapters or timestamps.\n"
+            f"- Plain text only (no markdown ** or links unless you add a single placeholder "
+            f"like 'Channel link in bio').\n"
+            f"- Target 2500-4500 characters total; must stay under 5000 characters.\n"
+            f"- Tone: professional, enthusiastic, clear — not spammy sentences, but the hashtag "
+            f"line can be dense as is normal on YouTube.\n"
+            f"- Output ONLY the description text, nothing else."
         )
 
         tags_prompt = (
