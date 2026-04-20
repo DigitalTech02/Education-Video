@@ -195,6 +195,8 @@ BACKGROUND_MUSIC = str(ASSETS_DIR / "Quiet_Reflections.mp3")
 THUMBNAIL_BASE_IMAGE = str(ASSETS_DIR / "maxresdefault.jpg")
 THUMBNAIL_OVERLAY_IMAGE = str(ASSETS_DIR / "overlay_image.png")
 THUMBNAIL_FONT = str(ASSETS_DIR / "arial.ttf")
+# Upper-left badge on generated thumbnails (topic clarity). Empty string = skip badge.
+THUMBNAIL_CHANNEL_BADGE = os.getenv("THUMBNAIL_CHANNEL_BADGE", "PYTHON")
 
 # ── OpenAI TTS settings ──────────────────────────────────────────────────────
 TTS_MODEL = os.getenv("TTS_MODEL", "tts-1-hd")
@@ -230,8 +232,6 @@ By the end, the viewer must be able to:
 3. Recognize when and why to use it
 4. Write or explain the code in an interview
 
----
-
 CORE TEACHING PRINCIPLES:
 
 1. TEACH FIRST (NOT STORYTELLING)
@@ -262,8 +262,6 @@ Always follow this teaching flow:
 7. INTERVIEW READINESS
 - Include a short “how to explain this in an interview” section (2–3 sentences max)
 
----
-
 TONE & STYLE:
 
 - Professional, calm, and precise
@@ -272,8 +270,6 @@ TONE & STYLE:
 - No repetition
 - No “journey”, “imagine this”, or storytelling framing
 - Avoid vague phrases like “basically”, “kind of”, “stuff”
-
----
 
 OUTPUT STRUCTURE (STRICT):
 
@@ -318,8 +314,6 @@ Generate content in this exact structure:
 12. INTERVIEW ANSWER (2–3 sentences)
 - Concise, speakable explanation
 
----
-
 CONSTRAINTS:
 
 - Target runtime: 10–18 minutes equivalent content
@@ -327,8 +321,6 @@ CONSTRAINTS:
 - No long paragraphs (max 3–4 lines each)
 - Avoid redundancy
 - Keep focus strictly on the topic
-
----
 
 QUALITY BAR:
 
@@ -426,7 +418,7 @@ MUSIC_TRACKS = [
 
 # ── Ideas list (the content topics for this batch) ──────────────────────────
 IDEAS = [
-    "Organize code using modules and packages for better structure.",
+    "Use decorators to modify function behavior dynamically in Python",
 ]
 
 

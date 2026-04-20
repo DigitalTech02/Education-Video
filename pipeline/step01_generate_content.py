@@ -354,10 +354,22 @@ Rules:
         with open(output_file, "w", encoding="utf-8") as f:
             f.write(expected_output.strip() + "\n")
 
+        try:
+            sp0 = (outline.get("slide_plan") or [{}])[0]
+            open_focus = (sp0.get("focus") or "").strip()
+        except (TypeError, IndexError, AttributeError):
+            open_focus = ""
         hook_prompt = (
-            f"Generate a 2-4 word punchy thumbnail hook for a YouTube video about: {idea}\n"
-            f"Make it provocative or curiosity-driven.\n"
-            f"Output ONLY the hook text in ALL CAPS, nothing else."
+            f"YouTube thumbnail copy for a {cfg.LANGUAGE} tutorial.\n"
+            f"Source topic / idea: {idea}\n"
+            f"Lesson opening (must match this subject): {open_focus or idea}\n\n"
+            f"Output EXACTLY two lines of plain text (no labels, no quotes, no numbering):\n"
+            f"Line 1 — Topic headline: 4–12 words, Title Case. Must name the specific concept "
+            f"(e.g. Merge Sort in Python, Thread-Safe Queues). No vague clickbait-only phrases "
+            f"(avoid lines that could apply to any video).\n"
+            f"Line 2 — Short punch: 2–5 words, ALL CAPS. Benefit, contrast, or curiosity "
+            f"(e.g. HOW IT WORKS, O(N LOG N), INTERVIEW READY).\n"
+            f"Nothing else — two lines only."
         )
         hook = _chat(client, cfg.OPENAI_MODEL, hook_prompt)
         hook_file = os.path.join(out, f"thumbnail_hook_{idx}.txt")

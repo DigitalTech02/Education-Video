@@ -1,12 +1,11 @@
 """
 Step 5 – Generate eye-catching YouTube thumbnail images.
 
-Uses the GPT-generated thumbnail hook text (from step 1) for bold, short text.
-Falls back to the extracted title if no hook file exists.
+Uses Step 1 thumbnail copy: line 1 = clear topic headline, line 2 = short ALL CAPS punch.
+Parses two lines (or "Topic | Punch") and falls back to the YouTube title from Step 4 when needed.
 
-Design: dark gradient background, large bold hook text (yellow/white),
-color-coded category badge, small code snippet preview on the right,
-and an overlay logo.
+Design: dark gradient, white topic line + yellow/white punch, channel badge (config),
+code-style panel on the right, optional overlay logo.
 """
 
 import os
@@ -21,6 +20,26 @@ def _load_font(path: str, size: int) -> ImageFont.FreeTypeFont:
         return ImageFont.truetype(path, size)
     except OSError:
         return ImageFont.load_default()
+
+
+def _parse_thumbnail_lines(hook_raw: str, youtube_title: str) -> tuple[str, str]:
+    """Split Step 1 hook into (topic_headline, punch_line). Punch may be empty."""
+    text = (hook_raw or "").strip()
+    lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+    if len(lines) >= 2:
+        return lines[0], lines[1]
+    if len(lines) == 1:
+        one = lines[0]
+        for sep in (" | ", " — ", " – ", " - ", " • "):
+            if sep in one:
+                a, b = one.split(sep, 1)
+                return a.strip(), b.strip()
+        yt = (youtube_title or "").strip()
+        if yt and len(one) <= 22 and yt.lower() != one.lower():
+            return yt[:90], one
+        return one, ""
+    yt = (youtube_title or "").strip()
+    return (yt[:90] if yt else "Tutorial", "")
 
 
 def _wrap_text(draw: ImageDraw.Draw, text: str, font, max_width: int) -> list[str]:
@@ -80,9 +99,7 @@ def run():
         overlay = Image.open(overlay_path).convert("RGBA")
 
     start = cfg.START_INDEX
-    badge_labels = ["PRO TIP", "BEGINNER", "MUST KNOW", "VIRAL", "DEEP DIVE"]
-    badge_colors = [(255, 60, 60), (0, 200, 120), (255, 195, 0),
-                    (162, 100, 255), (0, 180, 220)]
+    channel_badge = (getattr(cfg, "THUMBNAIL_CHANNEL_BADGE", "") or "").strip()
 
     for i, title_text in enumerate(titles):
         idx = start + i
@@ -100,42 +117,64 @@ def run():
         else:
             hook_text = title_text
 
+        topic_line, punch_line = _parse_thumbnail_lines(hook_text, title_text)
+
         img = _gradient_bg_fast(w=bw, h=bh, top=theme["top"], bot=theme["bot"])
         thumb = img.convert("RGBA")
         draw = ImageDraw.Draw(thumb)
 
-        # Category badge (top-left)
-        badge_text = badge_labels[idx % len(badge_labels)]
-        badge_color = badge_colors[idx % len(badge_colors)]
-        badge_font = _load_font(font_path, 24)
-        btw = badge_font.getlength(badge_text) + 24
-        draw.rounded_rectangle([30, 24, 30 + btw, 60], radius=6, fill=badge_color)
-        draw.text((42, 28), badge_text, fill=(255, 255, 255), font=badge_font)
+        # Channel / language badge (top-left) — identifies series, not random "viral" tags
+        if channel_badge:
+            badge_font = _load_font(font_path, 24)
+            badge_color = accent
+            btw = badge_font.getlength(channel_badge) + 24
+            draw.rounded_rectangle([30, 24, 30 + int(btw), 60], radius=6, fill=badge_color)
+            draw.text((42, 28), channel_badge, fill=(255, 255, 255), font=badge_font)
 
         # Code preview panel (right side)
         _draw_code_preview(draw, bw - 380, bh // 2 - 80, 340, 200, accent)
 
-        # Main hook text (left side, large bold, yellow/white)
-        hook_font_size = bw // 8
-        hook_font = _load_font(font_path, hook_font_size)
         max_text_w = bw - 440
-        lines = _wrap_text(draw, hook_text, hook_font, max_text_w)
+        topic_size = min(bw // 9, 56)
+        punch_size = max(34, topic_size - 12)
 
-        # Reduce font if too many lines
-        while len(lines) > 3 and hook_font_size > 40:
-            hook_font_size -= 10
-            hook_font = _load_font(font_path, hook_font_size)
-            lines = _wrap_text(draw, hook_text, hook_font, max_text_w)
+        topic_font = _load_font(font_path, topic_size)
+        topic_lines = _wrap_text(draw, topic_line, topic_font, max_text_w)
+        while len(topic_lines) > 4 and topic_size > 36:
+            topic_size -= 4
+            topic_font = _load_font(font_path, topic_size)
+            topic_lines = _wrap_text(draw, topic_line, topic_font, max_text_w)
 
-        text_y = bh // 2 - len(lines) * (hook_font_size + 10) // 2
-        text_colors = [(255, 230, 0), (255, 255, 255)]
+        punch_font = _load_font(font_path, punch_size)
+        punch_wrapped: list[str] = []
+        if punch_line:
+            punch_wrapped = _wrap_text(draw, punch_line, punch_font, max_text_w)
+            while len(punch_wrapped) > 2 and punch_size > 28:
+                punch_size -= 4
+                punch_font = _load_font(font_path, punch_size)
+                punch_wrapped = _wrap_text(draw, punch_line, punch_font, max_text_w)
+
+        line_gap_topic = topic_size + 8
+        line_gap_punch = punch_size + 6
+        total_h = len(topic_lines) * line_gap_topic + (
+            len(punch_wrapped) * line_gap_punch if punch_wrapped else 0
+        )
+        text_y = max(100, bh // 2 - total_h // 2)
         shadow_offset = 4
-        for li, line in enumerate(lines):
-            ly = text_y + li * (hook_font_size + 10)
-            fill = text_colors[li % len(text_colors)]
-            draw.text((44 + shadow_offset, ly + shadow_offset), line,
-                      font=hook_font, fill=(0, 0, 0))
-            draw.text((44, ly), line, font=hook_font, fill=fill)
+        ty = text_y
+
+        for li, line in enumerate(topic_lines):
+            draw.text((44 + shadow_offset, ty + shadow_offset), line,
+                      font=topic_font, fill=(0, 0, 0))
+            draw.text((44, ty), line, font=topic_font, fill=(255, 255, 255))
+            ty += line_gap_topic
+
+        for li, line in enumerate(punch_wrapped):
+            draw.text((44 + shadow_offset, ty + shadow_offset), line,
+                      font=punch_font, fill=(0, 0, 0))
+            fill = (255, 230, 0) if li % 2 == 0 else (255, 255, 255)
+            draw.text((44, ty), line, font=punch_font, fill=fill)
+            ty += line_gap_punch
 
         # Accent bar at bottom
         draw.rectangle([0, bh - 6, bw, bh], fill=accent)
@@ -149,7 +188,8 @@ def run():
 
         out_path = os.path.join(out_dir, f"thumbnail_{i + 1}.png")
         thumb.convert("RGB").save(out_path, "PNG")
-        print(f"[Step 5] thumbnail_{i + 1}.png — '{hook_text[:40]}'")
+        preview = f"{topic_line[:36]} | {punch_line[:20]}" if punch_line else topic_line[:50]
+        print(f"[Step 5] thumbnail_{i + 1}.png — {preview!r}")
 
     print(f"\n[Step 5] Complete. {len(titles)} thumbnails generated.")
 
